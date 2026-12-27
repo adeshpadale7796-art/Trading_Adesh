@@ -1,5 +1,5 @@
-import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-20261227";
-import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-20261227";
+import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-v2-20261227";
+import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-v2-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -666,7 +666,7 @@ function refreshChartSignals(previousSignals) {
       ? null
       : selectActiveConceptMarker(frame.candles, [targetedMarker], direction);
     frame.conceptMarkers = marker ? [marker] : [];
-    frame.signal = frame.config.tier === "entry"
+    frame.signal = frame.candidateSignal
       ? signalWithHigherTimeframeTarget(frame, direction)
       : null;
   }
