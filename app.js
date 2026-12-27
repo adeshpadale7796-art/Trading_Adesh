@@ -1,4 +1,4 @@
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=ef0c258";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
