@@ -1,5 +1,5 @@
 import { analyzeCandles, analyzeMarketStructure, analyzeStrictSetup, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=strict-mtf-v3-20261227";
-import { deleteAssistantChat, initializeCloud, requestAssistantReply, saveAssistantChat, watchAssistantChats } from "./firebase-cloud.js?v=gemini-agent-v3-20261227";
+import { deleteAssistantChat, initializeCloud, requestAssistantReply, saveAssistantChat, watchAssistantChats } from "./firebase-cloud.js?v=gemini-agent-v4-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -153,6 +153,7 @@ let minimumRewardRisk = DEFAULT_MIN_REWARD_RISK;
 let assistantThreads = [];
 let currentAssistantThreadId = "";
 let assistantCloudReady = false;
+let assistantAIEnabled = false;
 let assistantChatUnsubscribe = null;
 let assistantVoiceRecognition = null;
 const assistantCloudWrites = new Map();
@@ -1115,6 +1116,17 @@ function setAssistantCloudStatus(message, isError = false) {
   assistantElements.cloudStatus.classList.toggle("error", isError);
 }
 
+function setAssistantAvailability(enabled) {
+  assistantAIEnabled = enabled;
+  assistantElements.input.disabled = !enabled;
+  assistantElements.send.disabled = !enabled;
+  const supportsRecognition = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  assistantElements.voiceInput.disabled = !enabled || !supportsRecognition;
+  assistantElements.quickActions.querySelectorAll("button").forEach((button) => {
+    button.disabled = !enabled;
+  });
+}
+
 function queueAssistantCloudSave(threadId) {
   if (!assistantCloudReady) return;
   const thread = assistantThreads.find((item) => item.id === threadId);
@@ -1347,17 +1359,20 @@ function mergeAssistantCloudThreads(remoteThreads) {
 }
 
 async function initializeAssistantCloud() {
+  setAssistantAvailability(false);
   try {
     const state = await initializeCloud();
     setAssistantCloudStatus(state.message);
     if (!state.configured) {
+      setAssistantAvailability(state.aiAvailable);
       assistantElements.aiStatus.textContent = state.aiAvailable
         ? "Gemini trading agent is ready when the local backend has a Gemini API key."
-        : "Gemini trading agent needs Firebase and the backend to be configured.";
+        : "Gemini chat isn't enabled on this static Pages site. Charts are available; cloud AI needs Firebase and a Gemini backend.";
       return;
     }
 
     assistantCloudReady = true;
+    setAssistantAvailability(state.appCheckConfigured);
     assistantElements.aiStatus.textContent = state.appCheckConfigured
       ? "Gemini trading agent is ready. It receives the latest dashboard chart snapshot and does not place orders."
       : "Firebase App Check is missing. Configure its reCAPTCHA site key to enable cloud AI.";
@@ -1373,6 +1388,7 @@ async function initializeAssistantCloud() {
       setAssistantCloudStatus(`Firebase chat history could not sync: ${reason}. Local history remains available.`, true);
     });
   } catch (error) {
+    setAssistantAvailability(false);
     const reason = error instanceof Error ? error.message : "unknown Firebase error";
     setAssistantCloudStatus(`Firebase setup failed: ${reason}`, true);
     assistantElements.aiStatus.textContent = "AI requests are disabled until Firebase sign-in succeeds.";
@@ -1495,7 +1511,7 @@ async function submitAssistantQuestion(text) {
 
 function submitAssistantMessage(input) {
   const text = input.trim();
-  if (!text) return;
+  if (!text || !assistantAIEnabled) return;
   void submitAssistantQuestion(text);
 }
 
@@ -1586,7 +1602,7 @@ function stopSpeaking() {
 function initializeVoiceControls() {
   const supportsRecognition = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
   const supportsSpeech = "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function";
-  assistantElements.voiceInput.disabled = !supportsRecognition;
+  assistantElements.voiceInput.disabled = !supportsRecognition || !assistantAIEnabled;
   assistantElements.speakLast.disabled = !supportsSpeech;
   if (!supportsRecognition || !supportsSpeech) {
     assistantElements.voiceStatus.textContent = [
