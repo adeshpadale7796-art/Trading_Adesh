@@ -1,5 +1,5 @@
-import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-v3-20261227";
-import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-v3-20261227";
+import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-v4-20261227";
+import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-v4-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -556,20 +556,46 @@ function drawChart(pane, frame) {
       { price: tradePlan.stop, color: "#f07173", label: "SL" },
       { price: tradePlan.target, color: "#42daa0", label: tradePlan.targetTimeframe ? `TP ${tradePlan.targetTimeframe}` : "TP" },
     ];
-    for (const level of levels) {
-      if (level.price < bottom || level.price > top) continue;
-      const y = priceY(level.price);
+    const visibleLevels = levels
+      .filter((level) => Number.isFinite(level.price) && level.price >= bottom && level.price <= top)
+      .map((level) => ({ ...level, y: priceY(level.price) }))
+      .sort((left, right) => left.y - right.y);
+    const labelYs = [];
+    const minimumLevelLabelGap = 13;
+    visibleLevels.forEach((level, index) => {
+      labelYs[index] = index === 0
+        ? level.y
+        : Math.max(level.y, labelYs[index - 1] + minimumLevelLabelGap);
+    });
+    const maximumLabelY = topGutter + plotHeight - 7;
+    const labelOverflow = (labelYs[labelYs.length - 1] || 0) - maximumLabelY;
+    if (labelOverflow > 0) {
+      for (let index = 0; index < labelYs.length; index += 1) labelYs[index] -= labelOverflow;
+    }
+    const minimumLabelY = topGutter + 7;
+    if (labelYs.length > 0 && labelYs[0] < minimumLabelY) {
+      const labelShift = minimumLabelY - labelYs[0];
+      for (let index = 0; index < labelYs.length; index += 1) labelYs[index] += labelShift;
+    }
+
+    visibleLevels.forEach((level, index) => {
       context.strokeStyle = level.color;
       context.setLineDash([4, 4]);
       context.beginPath();
-      context.moveTo(leftGutter, y);
-      context.lineTo(leftGutter + plotWidth, y);
+      context.moveTo(leftGutter, level.y);
+      context.lineTo(leftGutter + plotWidth, level.y);
       context.stroke();
+
+      const label = `${level.label} ${formatPrice(level.price)}`;
+      const labelRight = leftGutter + plotWidth - 3;
+      const labelWidth = context.measureText(label).width;
+      context.fillStyle = "rgba(9, 13, 19, 0.88)";
+      context.fillRect(labelRight - labelWidth - 4, labelYs[index] - 7, labelWidth + 6, 14);
       context.fillStyle = level.color;
       context.textAlign = "right";
-      context.textBaseline = "bottom";
-      context.fillText(`${level.label} ${formatPrice(level.price)}`, leftGutter + plotWidth - 3, y - 2);
-    }
+      context.textBaseline = "middle";
+      context.fillText(label, labelRight - 1, labelYs[index]);
+    });
     context.setLineDash([]);
   }
 
