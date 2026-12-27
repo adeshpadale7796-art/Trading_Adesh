@@ -1,5 +1,5 @@
-import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findSignalMarkers, formatPrice, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=chart-single-condition-20261227";
-import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=chart-single-condition-20261227";
+import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-20261227";
+import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -19,13 +19,30 @@ const TIMEFRAMES = [
 ];
 
 const timeframeByInterval = new Map(TIMEFRAMES.map((timeframe) => [timeframe.interval, timeframe]));
+const CONTEXT_TIMEFRAMES = {
+  "1D": [],
+  "4H": ["1D"],
+  "1H": ["1D", "4H"],
+  "15m": ["4H", "1H"],
+  "5m": ["4H", "1H", "15m"],
+  "1m": ["4H", "1H", "15m"],
+};
+const LIQUIDITY_TARGET_TIMEFRAMES = {
+  "1D": [],
+  "4H": ["1D"],
+  "1H": ["4H", "1D"],
+  "15m": ["1H", "4H"],
+  "5m": ["1H", "4H"],
+  "1m": ["1H", "4H"],
+};
 const frames = new Map(TIMEFRAMES.map((config) => [config.key, {
   config,
   candles: [],
   liveCandle: null,
   analysis: null,
   signal: null,
-  signalMarkers: [],
+  candidateSignal: null,
+  rawConceptMarkers: [],
   conceptMarkers: [],
 }]));
 
@@ -183,7 +200,9 @@ function paneStatus(frame, analysis) {
       label: `${frame.config.key} ENTRY CHECK · CLOSED CANDLE`,
       action: signal.action,
       summary: signal.action === "WAIT" && signal.reasons?.length > 0
-        ? signal.reasons[0]
+        ? frame.conceptMarkers[0]
+          ? `Early ${frame.conceptMarkers[0].action} · ${frame.conceptMarkers[0].condition} cue aligns with higher-timeframe direction. Entry is at the trigger close; the qualified setup still needs its selected R:R.`
+          : signal.reasons[0]
         : signal.summary,
     };
   }
@@ -202,20 +221,102 @@ function paneStatus(frame, analysis) {
   return { tone, label, action, summary };
 }
 
+function structureDirection(analysis) {
+  if (!analysis) return null;
+  if (analysis.breakout.startsWith("Bullish")) return "BUY";
+  if (analysis.breakout.startsWith("Bearish")) return "SELL";
+  return analysis.trendDirection;
+}
+
+function higherTimeframeDirection(timeframe) {
+  const sources = CONTEXT_TIMEFRAMES[timeframe];
+  if (sources.length === 0) return null;
+  const directions = sources
+    .map((key) => structureDirection(frames.get(key).analysis))
+    .filter(Boolean);
+  if (directions.length === 0 || new Set(directions).size !== 1) return "WAIT";
+  return directions[0];
+}
+
+function withHigherTimeframeLiquidity(frame, plan) {
+  if (plan.action !== "BUY" && plan.action !== "SELL") return plan;
+  const targets = LIQUIDITY_TARGET_TIMEFRAMES[frame.config.key]
+    .map((key) => ({
+      timeframe: key,
+      price: findNearestLiquidityTarget(frames.get(key).candles, plan.entry ?? plan.price, plan.action),
+    }))
+    .filter((target) => target.price !== null);
+  if (targets.length === 0) return plan;
+
+  const target = targets.reduce((closest, candidate) =>
+    plan.action === "BUY"
+      ? candidate.price < closest.price ? candidate : closest
+      : candidate.price > closest.price ? candidate : closest,
+  );
+  const entry = plan.entry ?? plan.price;
+  const risk = Math.abs(entry - plan.stop);
+  const rewardRisk = Math.abs(target.price - entry) / risk;
+  return {
+    ...plan,
+    target: target.price,
+    targetTimeframe: target.timeframe,
+    rewardRisk,
+    summary: plan.summary ? `${plan.summary} Target uses ${target.timeframe} swing liquidity.` : plan.summary,
+  };
+}
+
+function signalWithHigherTimeframeTarget(frame, direction) {
+  const aligned = waitForHigherTimeframeAlignment(frame.candidateSignal, direction);
+  const signal = withHigherTimeframeLiquidity(frame, aligned);
+  if (signal.action === "WAIT" || signal.rewardRisk >= minimumRewardRisk) return signal;
+  const reason = `The nearest higher-timeframe liquidity target does not meet the selected 1:${minimumRewardRisk} reward-to-risk filter.`;
+  return {
+    action: "WAIT",
+    summary: reason,
+    entry: null,
+    stop: null,
+    target: null,
+    rewardRisk: null,
+    reasons: [reason],
+  };
+}
+
+function waitForHigherTimeframeAlignment(signal, direction) {
+  if (signal.action === "WAIT" || signal.action === direction) return signal;
+  const reason = direction === "WAIT"
+    ? "Higher-timeframe directions conflict or are unavailable; waiting for alignment."
+    : `Waiting for ${direction} alignment from the higher timeframes.`;
+  return {
+    action: "WAIT",
+    summary: reason,
+    entry: null,
+    stop: null,
+    target: null,
+    rewardRisk: null,
+    reasons: [reason],
+  };
+}
+
 function renderPane(pane) {
   const frame = frames.get(pane.timeframe);
   if (!frame) return;
   const { config, analysis, signal, candles } = frame;
+  const marker = frame.conceptMarkers[0] || null;
   pane.selector.value = config.key;
   pane.chartTitle.textContent = `BTC / USDT · ${config.key}`;
-  pane.canvas.setAttribute("aria-label", `BTCUSDT ${config.key} candlestick chart`);
+  pane.canvas.setAttribute(
+    "aria-label",
+    marker
+      ? `BTCUSDT ${config.key} chart. Current ${marker.action} ${marker.condition} marker; reference entry ${formatPrice(marker.price)}, stop ${formatPrice(marker.stop)}, target ${formatPrice(marker.target)}.`
+      : `BTCUSDT ${config.key} candlestick chart. No current higher-timeframe-aligned marker.`,
+  );
   pane.candleCount.textContent = candles.length ? `${candles.length} candles` : "—";
   pane.chartLegend.textContent = config.tier === "context"
     ? "BUY/SELL · supply · demand · liquidity · local time"
     : config.tier === "structure"
       ? "BUY/SELL · BOS · OB · FVG · liquidity · local time"
       : "BUY/SELL · ENTRY · SL/TP · local time";
-  pane.chartLegend.title = "Candle times use your device's local timezone.";
+  pane.chartLegend.title = "Candle times use your device's local timezone. Only the newest active higher-timeframe-aligned marker is shown.";
   pane.focus.textContent = config.tier === "context"
     ? `${config.key} DIRECTION · LIQUIDITY · SUPPLY / DEMAND`
     : config.tier === "structure"
@@ -233,22 +334,33 @@ function renderPane(pane) {
   pane.signalAction.textContent = result.action;
   pane.signalSummary.textContent = result.summary;
   pane.signalNote.hidden = config.tier !== "entry";
-  pane.signalNote.textContent = `The setup badge requires at least 1:${minimumRewardRisk} reward-to-risk. Labeled ICT/SMC chart markers need only one condition and are not fully qualified trade setups.`;
-  pane.chartSetup.hidden = config.tier !== "entry" || candles.length === 0;
+  pane.signalNote.textContent = `Entry setups require higher-timeframe alignment and at least 1:${minimumRewardRisk} reward-to-risk. A single aligned ICT/SMC marker is an early cue, enters at the trigger candle close, and expires after 3 closed candles or if SL/TP is reached.`;
+  pane.chartSetup.hidden = candles.length === 0 || (config.tier !== "entry" && !marker);
   if (!pane.chartSetup.hidden) {
     const setupAction = signal?.action ?? "WAIT";
     const hasSetup = setupAction !== "WAIT";
     const reason = signal?.reasons?.[0] || signal?.summary || "Waiting for enough completed candles.";
-    pane.chartSetup.className = `chart-setup ${hasSetup ? setupAction.toLowerCase() : "wait"}`;
-    pane.chartSetup.textContent = hasSetup
-      ? `${setupAction} SETUP · R:R 1:${signal.rewardRisk.toFixed(2)}`
-      : "WAIT · NO SETUP";
-    pane.chartSetup.title = hasSetup
-      ? `Entry ${formatPrice(signal.entry)} · Stop loss ${formatPrice(signal.stop)} · Take profit ${formatPrice(signal.target)}`
-      : reason;
-    pane.chartSetup.setAttribute("aria-label", hasSetup
-      ? `${setupAction} setup. Entry ${formatPrice(signal.entry)}. Stop loss ${formatPrice(signal.stop)}. Take profit ${formatPrice(signal.target)}. Risk to reward 1 to ${signal.rewardRisk.toFixed(2)}.`
-      : `Waiting for a valid setup. ${reason}`);
+    const action = hasSetup ? setupAction : marker?.action;
+    pane.chartSetup.className = `chart-setup ${action ? action.toLowerCase() : "wait"}`;
+    if (hasSetup) {
+      pane.chartSetup.textContent = `${setupAction} SETUP · R:R 1:${signal.rewardRisk.toFixed(2)}`;
+      pane.chartSetup.title = `Entry at close ${formatPrice(signal.entry)} · Stop loss ${formatPrice(signal.stop)} · Take profit ${formatPrice(signal.target)}${signal.targetTimeframe ? ` · ${signal.targetTimeframe} liquidity` : ""}`;
+      pane.chartSetup.setAttribute("aria-label",
+        `${setupAction} setup. Entry at close ${formatPrice(signal.entry)}. Stop loss ${formatPrice(signal.stop)}. Take profit ${formatPrice(signal.target)}. Risk to reward 1 to ${signal.rewardRisk.toFixed(2)}.`,
+      );
+    } else if (marker) {
+      pane.chartSetup.textContent = config.tier === "entry"
+        ? `${marker.action} · ${marker.condition} · ENTRY @ CLOSE`
+        : `${marker.action} · ${marker.condition} · HTF CONTEXT`;
+      pane.chartSetup.title = `Entry reference ${formatPrice(marker.price)} · SL ${formatPrice(marker.stop)} · TP ${formatPrice(marker.target)}${marker.targetTimeframe ? ` · target: ${marker.targetTimeframe} liquidity` : ""} · Confirmed candle close; no retest required. Signal expires after 3 closed candles or if SL/TP is reached.`;
+      pane.chartSetup.setAttribute("aria-label",
+        `${marker.action} ${marker.condition} marker. Reference entry ${formatPrice(marker.price)}. Stop loss ${formatPrice(marker.stop)}. Take profit ${formatPrice(marker.target)}. Entry at trigger candle close. Expires after 3 closed candles or when stop or target is reached.`,
+      );
+    } else {
+      pane.chartSetup.textContent = "WAIT · NO ALIGNED SETUP";
+      pane.chartSetup.title = reason;
+      pane.chartSetup.setAttribute("aria-label", `Waiting for a higher-timeframe aligned setup. ${reason}`);
+    }
   }
 
   const metricValues = {
@@ -269,7 +381,11 @@ function renderPane(pane) {
 
   pane.entryLevels.hidden = config.tier !== "entry";
   if (config.tier === "entry") {
-    const entrySignal = signal || { entry: null, stop: null, target: null, rewardRisk: null };
+    const entrySignal = signal?.action !== "WAIT"
+      ? signal
+      : marker
+        ? { ...marker, entry: marker.price }
+        : { entry: null, stop: null, target: null, rewardRisk: null };
     pane.entry.textContent = entrySignal.entry == null ? "—" : formatPrice(entrySignal.entry);
     pane.stop.textContent = entrySignal.stop == null ? "—" : formatPrice(entrySignal.stop);
     pane.target.textContent = entrySignal.target == null ? "—" : formatPrice(entrySignal.target);
@@ -316,15 +432,11 @@ function drawChart(pane, frame) {
   const visible = chartCandles.slice(-75);
   const visibleTimes = new Set(visible.map((candle) => candle.time));
   const visibleConceptMarkers = frame.conceptMarkers.filter((marker) => visibleTimes.has(marker.time));
-  const conceptMarkerKeys = new Set(visibleConceptMarkers.map((marker) => `${marker.time}:${marker.action}`));
-  const visibleSignalMarkers = frame.config.tier === "entry"
-    ? frame.signalMarkers.filter((marker) =>
-        visibleTimes.has(marker.time) && !conceptMarkerKeys.has(`${marker.time}:${marker.action}`))
-    : [];
-  const latestSignalMarker = visibleSignalMarkers[visibleSignalMarkers.length - 1];
   const latestConceptMarker = visibleConceptMarkers[visibleConceptMarkers.length - 1];
   const activeSignal = frame.signal?.action !== "WAIT" ? frame.signal : null;
-  const tradePlan = activeSignal || latestSignalMarker || latestConceptMarker;
+  const tradePlan = frame.config.tier === "entry"
+    ? activeSignal || latestConceptMarker
+    : null;
   const visiblePrices = visible.flatMap((candle) => [candle.low, candle.high]);
   if (tradePlan) visiblePrices.push(tradePlan.entry ?? tradePlan.price, tradePlan.stop, tradePlan.target);
   const minPrice = Math.min(...visiblePrices.filter(Number.isFinite));
@@ -406,7 +518,7 @@ function drawChart(pane, frame) {
     context.fillText(frame.analysis.liquidityEvent.label, leftGutter + 4, y - 8);
   }
 
-  for (const marker of [...visibleConceptMarkers, ...visibleSignalMarkers]) {
+  for (const marker of visibleConceptMarkers) {
     const index = visibleIndexes.get(marker.time);
     const candle = visible[index];
     if (!candle) continue;
@@ -442,7 +554,7 @@ function drawChart(pane, frame) {
     const levels = [
       { price: tradePlan.entry ?? tradePlan.price, color: "#e7edf0", label: "ENTRY" },
       { price: tradePlan.stop, color: "#f07173", label: "SL" },
-      { price: tradePlan.target, color: "#42daa0", label: "TP" },
+      { price: tradePlan.target, color: "#42daa0", label: tradePlan.targetTimeframe ? `TP ${tradePlan.targetTimeframe}` : "TP" },
     ];
     for (const level of levels) {
       if (level.price < bottom || level.price > top) continue;
@@ -530,20 +642,42 @@ function validCandle(candle) {
 }
 
 function updateFrame(frame) {
-  const previousSignal = frame.signal;
+  const previousSignals = new Map(
+    Array.from(frames.values())
+      .filter((item) => item.config.tier === "entry")
+      .map((item) => [item.config.key, item.signal]),
+  );
   frame.analysis = analyzeMarketStructure(frame.candles);
-  frame.signal = frame.config.tier === "entry"
+  frame.candidateSignal = frame.config.tier === "entry"
     ? analyzeCandles(frame.candles, minimumRewardRisk)
     : null;
-  frame.signalMarkers = frame.config.tier === "entry"
-    ? findSignalMarkers(frame.candles, minimumRewardRisk)
-    : [];
-  frame.conceptMarkers = findConceptMarkers(frame.candles);
-  if (frame.config.tier === "entry") {
-    notifyTrackedSignalChange(frame, previousSignal, frame.signal);
+  frame.rawConceptMarkers = findConceptMarkers(frame.candles);
+  refreshChartSignals(previousSignals);
+}
+
+function refreshChartSignals(previousSignals) {
+  for (const frame of frames.values()) {
+    const direction = higherTimeframeDirection(frame.config.key);
+    const latestMarker = frame.rawConceptMarkers[frame.rawConceptMarkers.length - 1];
+    const targetedMarker = latestMarker
+      ? withHigherTimeframeLiquidity(frame, latestMarker)
+      : null;
+    const marker = direction === "WAIT" || !targetedMarker
+      ? null
+      : selectActiveConceptMarker(frame.candles, [targetedMarker], direction);
+    frame.conceptMarkers = marker ? [marker] : [];
+    frame.signal = frame.config.tier === "entry"
+      ? signalWithHigherTimeframeTarget(frame, direction)
+      : null;
+  }
+
+  for (const frame of frames.values()) {
+    if (frame.config.tier === "entry") {
+      notifyTrackedSignalChange(frame, previousSignals.get(frame.config.key), frame.signal);
+    }
   }
   for (const pane of panes) {
-    if (pane.timeframe === frame.config.key) renderPane(pane);
+    renderPane(pane);
   }
 }
 

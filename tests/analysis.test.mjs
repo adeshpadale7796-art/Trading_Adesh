@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findSignalMarkers, formatPrice } from "../analysis.js";
+import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, findSignalMarkers, formatPrice, selectActiveConceptMarker } from "../analysis.js";
 
 function makeCandles(count) {
   return Array.from({ length: count }, (_, index) => {
@@ -99,6 +99,32 @@ test("creates labeled chart markers from a single SMC condition", () => {
   assert.equal(gapMarker.condition, "FVG");
   assert.ok(gapMarker.stop < gapMarker.price);
   assert.ok(gapMarker.target > gapMarker.price);
+});
+
+test("uses higher-timeframe swing liquidity as the nearest target", () => {
+  const candles = makeBullishStructure();
+
+  assert.equal(findNearestLiquidityTarget(candles, 100, "BUY"), 105);
+  assert.equal(findNearestLiquidityTarget(candles, 100, "SELL"), 98);
+  assert.equal(findNearestLiquidityTarget([], 100, "BUY"), null);
+});
+
+test("keeps only aligned, unresolved markers within the three-candle window", () => {
+  const candles = makeCandles(5);
+  const marker = {
+    action: "BUY",
+    time: candles[1].time,
+    stop: 90,
+    target: 110,
+  };
+
+  assert.equal(selectActiveConceptMarker(candles, [marker], "BUY"), marker);
+  assert.equal(selectActiveConceptMarker(candles, [marker], "SELL"), null);
+  assert.equal(selectActiveConceptMarker(makeCandles(6), [marker], "BUY"), null);
+
+  const reachedTarget = candles.slice(0, 4);
+  reachedTarget[3] = { ...reachedTarget[3], high: 111 };
+  assert.equal(selectActiveConceptMarker(reachedTarget, [marker], "BUY"), null);
 });
 
 test("flags a bullish liquidity sweep followed by a confirmed structure break", () => {

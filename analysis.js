@@ -388,6 +388,50 @@ export function findConceptMarkers(candles) {
     .sort((left, right) => left.time - right.time);
 }
 
+export function findNearestLiquidityTarget(candles, entry, action) {
+  if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
+  if (!candles.every(isCandle)) throw new TypeError("Candles must contain valid OHLC prices and timestamps.");
+  if (!Number.isFinite(entry)) throw new TypeError("Entry must be a finite price.");
+  if (action !== "BUY" && action !== "SELL") throw new RangeError("Action must be BUY or SELL.");
+
+  const lastIndex = candles.length - 1;
+  const candidates = pivots(candles, action === "BUY" ? "high" : "low")
+    .filter((pivot) =>
+      lastIndex - pivot.index <= PIVOT_LOOKBACK &&
+      (action === "BUY" ? pivot.price > entry : pivot.price < entry),
+    )
+    .map((pivot) => pivot.price);
+  if (candidates.length === 0) return null;
+  return action === "BUY" ? Math.min(...candidates) : Math.max(...candidates);
+}
+
+export function selectActiveConceptMarker(candles, markers, contextDirection = null, maxAgeBars = 3) {
+  if (!Array.isArray(candles) || !candles.every(isCandle)) {
+    throw new TypeError("Candles must contain valid OHLC prices and timestamps.");
+  }
+  if (!Array.isArray(markers)) throw new TypeError("Markers must be an array.");
+  if (contextDirection !== null && contextDirection !== "BUY" && contextDirection !== "SELL") {
+    throw new RangeError("Context direction must be BUY, SELL, or null.");
+  }
+  if (!Number.isInteger(maxAgeBars) || maxAgeBars < 0) {
+    throw new RangeError("Maximum marker age must be a non-negative integer.");
+  }
+  if (candles.length === 0 || markers.length === 0) return null;
+
+  const marker = markers[markers.length - 1];
+  const markerIndex = candles.findIndex((candle) => candle.time === marker.time);
+  const age = candles.length - 1 - markerIndex;
+  if (markerIndex < 0 || age < 0 || age > maxAgeBars) return null;
+  if (contextDirection && marker.action !== contextDirection) return null;
+
+  const resolved = candles.slice(markerIndex + 1).some((candle) =>
+    marker.action === "BUY"
+      ? candle.low <= marker.stop || candle.high >= marker.target
+      : candle.high >= marker.stop || candle.low <= marker.target,
+  );
+  return resolved ? null : marker;
+}
+
 export function formatPrice(value) {
   if (!Number.isFinite(value)) return "—";
   return new Intl.NumberFormat("en-US", {
