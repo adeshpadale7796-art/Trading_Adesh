@@ -1,5 +1,5 @@
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=assistant-v2-20261227";
-import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=assistant-v2-20261227";
+import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findSignalMarkers, formatPrice, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=chart-single-condition-20261227";
+import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=chart-single-condition-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -26,6 +26,7 @@ const frames = new Map(TIMEFRAMES.map((config) => [config.key, {
   analysis: null,
   signal: null,
   signalMarkers: [],
+  conceptMarkers: [],
 }]));
 
 const elements = {
@@ -210,9 +211,9 @@ function renderPane(pane) {
   pane.canvas.setAttribute("aria-label", `BTCUSDT ${config.key} candlestick chart`);
   pane.candleCount.textContent = candles.length ? `${candles.length} candles` : "—";
   pane.chartLegend.textContent = config.tier === "context"
-    ? "Supply · demand · liquidity · local time"
+    ? "BUY/SELL · supply · demand · liquidity · local time"
     : config.tier === "structure"
-      ? "OB · FVG · liquidity · local time"
+      ? "BUY/SELL · BOS · OB · FVG · liquidity · local time"
       : "BUY/SELL · ENTRY · SL/TP · local time";
   pane.chartLegend.title = "Candle times use your device's local timezone.";
   pane.focus.textContent = config.tier === "context"
@@ -232,7 +233,7 @@ function renderPane(pane) {
   pane.signalAction.textContent = result.action;
   pane.signalSummary.textContent = result.summary;
   pane.signalNote.hidden = config.tier !== "entry";
-  pane.signalNote.textContent = `Signals use closed candles and require at least 1:${minimumRewardRisk} reward-to-risk. BUY/SELL markers and SL/TP lines appear only when a setup qualifies.`;
+  pane.signalNote.textContent = `The setup badge requires at least 1:${minimumRewardRisk} reward-to-risk. Labeled ICT/SMC chart markers need only one condition and are not fully qualified trade setups.`;
   pane.chartSetup.hidden = config.tier !== "entry" || candles.length === 0;
   if (!pane.chartSetup.hidden) {
     const setupAction = signal?.action ?? "WAIT";
@@ -314,12 +315,16 @@ function drawChart(pane, frame) {
   const chartCandles = frame.liveCandle ? [...frame.candles, frame.liveCandle] : frame.candles;
   const visible = chartCandles.slice(-75);
   const visibleTimes = new Set(visible.map((candle) => candle.time));
+  const visibleConceptMarkers = frame.conceptMarkers.filter((marker) => visibleTimes.has(marker.time));
+  const conceptMarkerKeys = new Set(visibleConceptMarkers.map((marker) => `${marker.time}:${marker.action}`));
   const visibleSignalMarkers = frame.config.tier === "entry"
-    ? frame.signalMarkers.filter((marker) => visibleTimes.has(marker.time))
+    ? frame.signalMarkers.filter((marker) =>
+        visibleTimes.has(marker.time) && !conceptMarkerKeys.has(`${marker.time}:${marker.action}`))
     : [];
   const latestSignalMarker = visibleSignalMarkers[visibleSignalMarkers.length - 1];
+  const latestConceptMarker = visibleConceptMarkers[visibleConceptMarkers.length - 1];
   const activeSignal = frame.signal?.action !== "WAIT" ? frame.signal : null;
-  const tradePlan = activeSignal || latestSignalMarker;
+  const tradePlan = activeSignal || latestSignalMarker || latestConceptMarker;
   const visiblePrices = visible.flatMap((candle) => [candle.low, candle.high]);
   if (tradePlan) visiblePrices.push(tradePlan.entry ?? tradePlan.price, tradePlan.stop, tradePlan.target);
   const minPrice = Math.min(...visiblePrices.filter(Number.isFinite));
@@ -401,9 +406,10 @@ function drawChart(pane, frame) {
     context.fillText(frame.analysis.liquidityEvent.label, leftGutter + 4, y - 8);
   }
 
-  for (const marker of visibleSignalMarkers) {
+  for (const marker of [...visibleConceptMarkers, ...visibleSignalMarkers]) {
     const index = visibleIndexes.get(marker.time);
     const candle = visible[index];
+    if (!candle) continue;
     const x = leftGutter + slot * index + slot / 2;
     const isBuy = marker.action === "BUY";
     const markerY = isBuy
@@ -425,7 +431,11 @@ function drawChart(pane, frame) {
     context.font = "9px 'DM Mono', Consolas, monospace";
     context.textBaseline = "middle";
     context.textAlign = x > leftGutter + plotWidth - 42 ? "right" : "left";
-    context.fillText(marker.action, x + (context.textAlign === "left" ? 7 : -7), markerY);
+    context.fillText(
+      marker.condition ? `${marker.action} · ${marker.condition}` : marker.action,
+      x + (context.textAlign === "left" ? 7 : -7),
+      markerY,
+    );
   }
 
   if (tradePlan) {
@@ -528,6 +538,7 @@ function updateFrame(frame) {
   frame.signalMarkers = frame.config.tier === "entry"
     ? findSignalMarkers(frame.candles, minimumRewardRisk)
     : [];
+  frame.conceptMarkers = findConceptMarkers(frame.candles);
   if (frame.config.tier === "entry") {
     notifyTrackedSignalChange(frame, previousSignal, frame.signal);
   }

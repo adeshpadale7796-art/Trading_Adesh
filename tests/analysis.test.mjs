@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "../analysis.js";
+import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findSignalMarkers, formatPrice } from "../analysis.js";
 
 function makeCandles(count) {
   return Array.from({ length: count }, (_, index) => {
@@ -80,6 +80,25 @@ test("finds the latest unfilled fair-value gap", () => {
     direction: "bullish",
     time: candles[19].time,
   });
+});
+
+test("creates labeled chart markers from a single SMC condition", () => {
+  const breakoutCandles = makeBullishStructure();
+  const breakoutMarker = findConceptMarkers(breakoutCandles)
+    .find((marker) => marker.time === breakoutCandles[23].time);
+  assert.equal(breakoutMarker.action, "BUY");
+  assert.equal(breakoutMarker.condition, "BOS");
+
+  const gapCandles = makeCandles(20);
+  gapCandles[17] = { ...gapCandles[17], high: 101 };
+  gapCandles[19] = { ...gapCandles[19], open: 104, high: 105, low: 102, close: 103 };
+  assert.equal(analyzeCandles(gapCandles).action, "WAIT");
+  const gapMarker = findConceptMarkers(gapCandles)
+    .find((marker) => marker.time === gapCandles[19].time);
+  assert.equal(gapMarker.action, "BUY");
+  assert.equal(gapMarker.condition, "FVG");
+  assert.ok(gapMarker.stop < gapMarker.price);
+  assert.ok(gapMarker.target > gapMarker.price);
 });
 
 test("flags a bullish liquidity sweep followed by a confirmed structure break", () => {

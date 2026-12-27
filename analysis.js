@@ -308,6 +308,86 @@ export function findSignalMarkers(candles, minimumRewardRisk = DEFAULT_MIN_REWAR
   return markers;
 }
 
+export function findConceptMarkers(candles) {
+  if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
+  if (!candles.every(isCandle)) throw new TypeError("Candles must contain valid OHLC prices and timestamps.");
+  const markers = new Map();
+  const priorities = { FVG: 1, DEMAND: 1, SUPPLY: 1, "SSL SWEEP": 2, "BSL SWEEP": 2, BOS: 3 };
+
+  const addMarker = (index, action, condition) => {
+    const candle = candles[index];
+    const priority = priorities[condition];
+    const existing = markers.get(candle.time);
+    if (existing && existing.priority >= priority) return;
+
+    const entry = candle.close;
+    const buffer = averageRange(candles.slice(Math.max(0, index - 13), index), 13) * 0.1;
+    const stop = action === "BUY" ? candle.low - buffer : candle.high + buffer;
+    const risk = Math.abs(entry - stop);
+    if (risk <= 0 || !Number.isFinite(risk)) return;
+
+    const history = candles.slice(0, index + 1);
+    const targetPivots = pivots(history, action === "BUY" ? "high" : "low")
+      .filter((pivot) => action === "BUY" ? pivot.price > entry : pivot.price < entry)
+      .map((pivot) => pivot.price);
+    const target = targetPivots.length > 0
+      ? action === "BUY" ? Math.min(...targetPivots) : Math.max(...targetPivots)
+      : action === "BUY" ? entry + risk * 2 : entry - risk * 2;
+
+    markers.set(candle.time, {
+      priority,
+      marker: {
+        action,
+        condition,
+        time: candle.time,
+        price: entry,
+        stop,
+        target,
+        rewardRisk: Math.abs(target - entry) / risk,
+      },
+    });
+  };
+
+  for (let end = 12; end <= candles.length; end += 1) {
+    const history = candles.slice(0, end);
+    const index = end - 1;
+    const latest = history[index];
+    const previous = history[index - 1];
+    const analysis = analyzeMarketStructure(history);
+
+    if (analysis.breakout.startsWith("Bullish")) addMarker(index, "BUY", "BOS");
+    else if (analysis.breakout.startsWith("Bearish")) addMarker(index, "SELL", "BOS");
+
+    if (analysis.liquidityEvent) {
+      const sweepIndex = history.findIndex((candle) => candle.time === analysis.liquidityEvent.time);
+      if (sweepIndex >= 0) {
+        const isSellSide = analysis.liquidityEvent.label === "SSL swept";
+        addMarker(sweepIndex, isSellSide ? "BUY" : "SELL", isSellSide ? "SSL SWEEP" : "BSL SWEEP");
+      }
+    }
+
+    if (analysis.fvg?.time === latest.time) {
+      addMarker(index, analysis.fvg.direction === "bullish" ? "BUY" : "SELL", "FVG");
+    }
+
+    if (analysis.demand &&
+      latest.low <= analysis.demand.high &&
+      latest.close >= analysis.demand.low &&
+      previous.low > analysis.demand.high) {
+      addMarker(index, "BUY", "DEMAND");
+    }
+    if (analysis.supply &&
+      latest.high >= analysis.supply.low &&
+      latest.close <= analysis.supply.high &&
+      previous.high < analysis.supply.low) {
+      addMarker(index, "SELL", "SUPPLY");
+    }
+  }
+
+  return Array.from(markers.values(), ({ marker }) => marker)
+    .sort((left, right) => left.time - right.time);
+}
+
 export function formatPrice(value) {
   if (!Number.isFinite(value)) return "—";
   return new Intl.NumberFormat("en-US", {
