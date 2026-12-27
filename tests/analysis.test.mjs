@@ -33,6 +33,8 @@ test("flags a bullish liquidity sweep followed by a confirmed structure break", 
   assert.equal(signal.action, "BUY");
   assert.ok(signal.entry > signal.stop);
   assert.ok(signal.target > signal.entry);
+  assert.ok(signal.rewardRisk >= 2);
+  assert.ok((signal.target - signal.entry) / (signal.entry - signal.stop) >= 2);
   assert.match(signal.reasons[0], /Sell-side liquidity/);
   assert.deepEqual(findSignalMarkers(candles).at(-1), {
     action: "BUY",
@@ -54,12 +56,29 @@ test("flags a bearish liquidity sweep followed by a confirmed structure break", 
   assert.equal(signal.action, "SELL");
   assert.ok(signal.entry < signal.stop);
   assert.ok(signal.target < signal.entry);
+  assert.ok(signal.rewardRisk >= 2);
+  assert.ok((signal.entry - signal.target) / (signal.stop - signal.entry) >= 2);
   assert.match(signal.reasons[0], /Buy-side liquidity/);
   assert.deepEqual(findSignalMarkers(candles).at(-1), {
     action: "SELL",
     time: candles[34].time,
     price: signal.entry,
   });
+});
+
+test("skips a setup when the nearest opposing liquidity is below 1:2 reward-to-risk", () => {
+  const candles = makeCandles(35);
+  candles[10] = { ...candles[10], high: 110, close: 100, open: 100 };
+  candles[20] = { ...candles[20], low: 95, close: 99, open: 100, high: 101 };
+  candles[25] = { ...candles[25], high: 105, close: 100, open: 100 };
+  candles[30] = { ...candles[30], low: 94, close: 98, open: 100, high: 101 };
+  candles[33] = { ...candles[33], close: 100, open: 99, high: 101, low: 98 };
+  candles[34] = { ...candles[34], close: 106, open: 100, high: 107, low: 99 };
+
+  const signal = analyzeCandles(candles);
+
+  assert.equal(signal.action, "WAIT");
+  assert.match(signal.reasons[0], /closer than the minimum 1:2/);
 });
 
 test("rejects malformed candles and formats displayed prices", () => {

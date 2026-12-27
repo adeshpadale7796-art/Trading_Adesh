@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b1018">
-    <meta name="description" content="BTCUSDT one-minute chart and educational ICT and Smart Money Concepts trade signals.">
+    <meta name="description" content="Live Bybit BTCUSDT one-minute and five-minute charts with educational ICT and SMC signals.">
     <title>Flowstate — BTC market structure</title>
     <link rel="preconnect" href="https://api.bybit.com">
     <link rel="stylesheet" href="./styles.css">
@@ -35,7 +35,7 @@
           <span class="coin-icon" aria-hidden="true">₿</span>
           <div>
             <strong>Bitcoin <span class="pair-code">BTCUSDT</span></strong>
-            <span class="instrument-detail">Bybit spot · 1 minute</span>
+            <span class="instrument-detail">Bybit spot · live 1m + 5m</span>
           </div>
         </div>
         <div class="market-stat">
@@ -61,50 +61,98 @@
       </section>
 
       <div class="dashboard-grid">
-        <section class="panel chart-panel" aria-labelledby="chart-title">
+        <section class="panel chart-panel" aria-labelledby="chart-title-1m">
           <div class="panel-header">
             <div>
               <div class="panel-kicker">PRICE ACTION</div>
-              <h2 id="chart-title">BTC / USDT <span class="timeframe-chip">1m</span></h2>
+              <h2 id="chart-title-1m">BTC / USDT <span class="timeframe-chip">1m</span></h2>
             </div>
             <div class="chart-legend" aria-label="Chart legend">
               <span><i class="legend-dot buy-marker-dot"></i> BUY</span>
               <span><i class="legend-dot sell-marker-dot"></i> SELL</span>
             </div>
           </div>
-          <div id="chart-message" class="chart-message" role="status">Fetching the latest one-minute candles…</div>
+          <div id="chart-message-1m" class="chart-message" role="status">Fetching the latest one-minute candles…</div>
           <div class="chart-wrap">
-            <canvas id="price-chart" role="img" aria-label="BTCUSDT one-minute candlestick chart"></canvas>
+            <canvas id="price-chart-1m" role="img" aria-label="BTCUSDT one-minute candlestick chart"></canvas>
           </div>
           <div class="chart-footer">
-            <span><span class="live-dot"></span> BYBIT LIVE <span class="footer-separator">·</span> <span id="candle-count">—</span></span>
-            <span>Signal markers · USDT</span>
+            <span><span class="live-dot"></span> BYBIT LIVE <span class="footer-separator">·</span> <span id="candle-count-1m">—</span></span>
+            <span>1m signal markers · USDT</span>
           </div>
         </section>
 
-        <section class="panel signal-panel" aria-labelledby="signal-title">
+        <section class="panel signal-panel" aria-labelledby="signal-title-1m">
           <div class="panel-header signal-heading">
             <div>
               <div class="panel-kicker">SETUP MONITOR</div>
-              <h2 id="signal-title">Trade signal</h2>
+              <h2 id="signal-title-1m">1-minute signal</h2>
             </div>
             <span class="method-tag">ICT × SMC</span>
           </div>
-          <div id="signal-card" class="signal-card wait" aria-live="polite">
-            <div class="signal-topline"><span class="signal-pulse"></span><span id="signal-label">ANALYZING PRICE ACTION</span></div>
-            <div id="signal-action" class="signal-action">WAIT</div>
-            <p id="signal-summary" class="signal-summary">Waiting for enough closed candles to assess market structure.</p>
+          <div id="signal-card-1m" class="signal-card wait" aria-live="polite">
+            <div class="signal-topline"><span class="signal-pulse"></span><span id="signal-label-1m">ANALYZING PRICE ACTION</span></div>
+            <div id="signal-action-1m" class="signal-action">WAIT</div>
+            <p id="signal-summary-1m" class="signal-summary">Waiting for enough closed candles to assess market structure.</p>
           </div>
           <div class="signal-details">
-            <div class="level-row"><span>ENTRY REFERENCE</span><strong id="entry-level">—</strong></div>
-            <div class="level-row"><span>INVALIDATION <span class="level-hint">(stop reference)</span></span><strong id="stop-level">—</strong></div>
-            <div class="level-row"><span>1.5R REFERENCE</span><strong id="target-level">—</strong></div>
+            <div class="level-row"><span>ENTRY</span><strong id="entry-level-1m">—</strong></div>
+            <div class="level-row"><span>STOP LOSS</span><strong id="stop-level-1m">—</strong></div>
+            <div class="level-row"><span>TAKE PROFIT</span><strong id="target-level-1m">—</strong></div>
+            <div class="level-row"><span>RISK : REWARD</span><strong id="reward-risk-1m">—</strong></div>
           </div>
           <div class="reasoning">
             <div class="panel-kicker">WHAT THE CANDLES SHOW</div>
-            <ul id="signal-reasons" class="reason-list"><li>Fetching closed one-minute candles…</li></ul>
+            <ul id="signal-reasons-1m" class="reason-list"><li>Fetching closed one-minute candles…</li></ul>
           </div>
-          <p class="risk-note">Rule-based educational analysis only. Not financial advice. One-minute signals are noisy—verify before acting.</p>
+          <p class="risk-note">Signals require at least 1:2 reward-to-risk. Educational analysis only, not financial advice or a guarantee of profit.</p>
+        </section>
+
+        <section class="panel chart-panel" aria-labelledby="chart-title-5m">
+          <div class="panel-header">
+            <div>
+              <div class="panel-kicker">PRICE ACTION</div>
+              <h2 id="chart-title-5m">BTC / USDT <span class="timeframe-chip">5m</span></h2>
+            </div>
+            <div class="chart-legend" aria-label="Chart legend">
+              <span><i class="legend-dot buy-marker-dot"></i> BUY</span>
+              <span><i class="legend-dot sell-marker-dot"></i> SELL</span>
+            </div>
+          </div>
+          <div id="chart-message-5m" class="chart-message" role="status">Fetching the latest five-minute candles…</div>
+          <div class="chart-wrap">
+            <canvas id="price-chart-5m" role="img" aria-label="BTCUSDT five-minute candlestick chart"></canvas>
+          </div>
+          <div class="chart-footer">
+            <span><span class="live-dot"></span> BYBIT LIVE <span class="footer-separator">·</span> <span id="candle-count-5m">—</span></span>
+            <span>5m signal markers · USDT</span>
+          </div>
+        </section>
+
+        <section class="panel signal-panel" aria-labelledby="signal-title-5m">
+          <div class="panel-header signal-heading">
+            <div>
+              <div class="panel-kicker">SETUP MONITOR</div>
+              <h2 id="signal-title-5m">5-minute signal</h2>
+            </div>
+            <span class="method-tag">ICT × SMC</span>
+          </div>
+          <div id="signal-card-5m" class="signal-card wait" aria-live="polite">
+            <div class="signal-topline"><span class="signal-pulse"></span><span id="signal-label-5m">ANALYZING PRICE ACTION</span></div>
+            <div id="signal-action-5m" class="signal-action">WAIT</div>
+            <p id="signal-summary-5m" class="signal-summary">Waiting for enough closed candles to assess market structure.</p>
+          </div>
+          <div class="signal-details">
+            <div class="level-row"><span>ENTRY</span><strong id="entry-level-5m">—</strong></div>
+            <div class="level-row"><span>STOP LOSS</span><strong id="stop-level-5m">—</strong></div>
+            <div class="level-row"><span>TAKE PROFIT</span><strong id="target-level-5m">—</strong></div>
+            <div class="level-row"><span>RISK : REWARD</span><strong id="reward-risk-5m">—</strong></div>
+          </div>
+          <div class="reasoning">
+            <div class="panel-kicker">WHAT THE CANDLES SHOW</div>
+            <ul id="signal-reasons-5m" class="reason-list"><li>Fetching closed five-minute candles…</li></ul>
+          </div>
+          <p class="risk-note">Signals require at least 1:2 reward-to-risk. Educational analysis only, not financial advice or a guarantee of profit.</p>
         </section>
       </div>
 

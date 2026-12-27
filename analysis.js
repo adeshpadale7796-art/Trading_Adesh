@@ -1,6 +1,7 @@
 const SWING_DEPTH = 2;
 const SWEEP_LOOKBACK = 8;
 const PIVOT_LOOKBACK = 48;
+const MIN_REWARD_RISK = 2;
 
 function isCandle(value) {
   return value &&
@@ -73,6 +74,7 @@ function waitResult(reasons) {
     entry: null,
     stop: null,
     target: null,
+    rewardRisk: null,
     reasons,
   };
 }
@@ -115,11 +117,25 @@ export function analyzeCandles(candles) {
   if (risk <= 0 || !Number.isFinite(risk)) {
     return waitResult(["The setup's risk distance is too small to calculate reference levels."]);
   }
-  const target = action === "BUY" ? entry + risk * 1.5 : entry - risk * 1.5;
+  const opposingTargets = action === "BUY"
+    ? recentHighs.filter((pivot) => pivot.price > entry).map((pivot) => pivot.price)
+    : recentLows.filter((pivot) => pivot.price < entry).map((pivot) => pivot.price);
+  const liquidityTarget = opposingTargets.length > 0
+    ? action === "BUY" ? Math.min(...opposingTargets) : Math.max(...opposingTargets)
+    : null;
+  if (liquidityTarget !== null && Math.abs(liquidityTarget - entry) / risk < MIN_REWARD_RISK) {
+    return waitResult(["The nearest opposing liquidity is closer than the minimum 1:2 reward-to-risk; setup skipped."]);
+  }
+  const target = liquidityTarget ?? (action === "BUY" ? entry + risk * MIN_REWARD_RISK : entry - risk * MIN_REWARD_RISK);
+  const rewardRisk = Math.abs(target - entry) / risk;
+  if (!Number.isFinite(rewardRisk) || rewardRisk < MIN_REWARD_RISK) {
+    return waitResult(["The calculated target does not meet the minimum 1:2 reward-to-risk; setup skipped."]);
+  }
   const fvg = hasFairValueGap(candles, action);
   const reasons = [
     `${action === "BUY" ? "Sell-side" : "Buy-side"} liquidity was swept; the candle closed back through the swing.`,
     `${action === "BUY" ? "Bullish" : "Bearish"} break of structure confirmed on a closed candle.`,
+    `Target provides ${rewardRisk.toFixed(2)} units of reward per unit of risk (risk:reward 1:${rewardRisk.toFixed(2)}).`,
     fvg
       ? `A ${action === "BUY" ? "bullish" : "bearish"} three-candle fair value gap is present.`
       : "No matching three-candle fair value gap on the latest bar.",
@@ -130,6 +146,7 @@ export function analyzeCandles(candles) {
     entry,
     stop,
     target,
+    rewardRisk,
     reasons,
   };
 }
