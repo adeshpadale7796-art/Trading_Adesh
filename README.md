@@ -14,7 +14,7 @@ Open `http://localhost:8000` in a browser. The dashboard fetches live public dat
 
 ## Public hosting
 
-The repository includes `.github/workflows/deploy.yml`. Create a public GitHub repository for this project, push these project files, select **Settings → Pages → Build and deployment → GitHub Actions**, and push to `main` or `master` (or manually run **Deploy BTC trading dashboard** in the Actions tab). The workflow publishes this dashboard and reports its public Pages URL. For the free GitHub Pages plan, the repository must be public.
+The repository includes `.github/workflows/deploy.yml`. Push to `main` or `master` (or manually run **Deploy BTC trading dashboard** in the Actions tab); the workflow enables GitHub Pages and publishes this dashboard. The completed run reports the public Pages URL. For the free GitHub Pages plan, the repository must be public.
 
 The live feed connects directly from each visitor's browser to Bybit's public APIs. GitHub Pages does not proxy or store market data. A host or network that blocks Bybit WebSockets can still load the page but won't show streaming updates.
 
