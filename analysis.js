@@ -290,6 +290,9 @@ export function findSignalMarkers(candles) {
         action: signal.action,
         time: candle.time,
         price: signal.entry,
+        stop: signal.stop,
+        target: signal.target,
+        rewardRisk: signal.rewardRisk,
       });
     }
   }

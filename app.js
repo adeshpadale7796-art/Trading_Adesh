@@ -1,4 +1,4 @@
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=ef0c258";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=signals-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -55,6 +55,7 @@ function createPane(id, initialTimeframe) {
     signalLabel: document.querySelector(`#signal-label-${id}`),
     signalAction: document.querySelector(`#signal-action-${id}`),
     signalSummary: document.querySelector(`#signal-summary-${id}`),
+    signalNote: document.querySelector(`#signal-note-${id}`),
     metricRows: Object.fromEntries(
       ["trend", "liquidity", "supply", "demand", "breakout", "reversal", "orderBlock", "fvg"]
         .map((metric) => [metric, document.querySelector(`#metric-${metric.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}-${id}`)?.closest("[data-metric]")]),
@@ -78,8 +79,8 @@ function createPane(id, initialTimeframe) {
 }
 
 const panes = [
-  createPane("left", "1D"),
-  createPane("right", "4H"),
+  createPane("left", "5m"),
+  createPane("right", "1m"),
 ];
 
 let isLoading = false;
@@ -130,7 +131,9 @@ function paneStatus(frame, analysis) {
       tone,
       label: `${frame.config.key} ENTRY CHECK · CLOSED CANDLE`,
       action: signal.action,
-      summary: signal.summary,
+      summary: signal.action === "WAIT" && signal.reasons?.length > 0
+        ? signal.reasons[0]
+        : signal.summary,
     };
   }
 
@@ -160,7 +163,7 @@ function renderPane(pane) {
     ? "Supply · demand · liquidity"
     : config.tier === "structure"
       ? "OB · FVG · liquidity"
-      : "BUY / SELL · entry levels";
+      : "BUY / SELL · entry · SL · TP";
   pane.focus.textContent = config.tier === "context"
     ? `${config.key} DIRECTION · LIQUIDITY · SUPPLY / DEMAND`
     : config.tier === "structure"
@@ -177,6 +180,7 @@ function renderPane(pane) {
   pane.signalLabel.textContent = result.label;
   pane.signalAction.textContent = result.action;
   pane.signalSummary.textContent = result.summary;
+  pane.signalNote.hidden = config.tier !== "entry";
 
   const metricValues = {
     trend: analysis?.trend || "Waiting for candles",
@@ -196,10 +200,11 @@ function renderPane(pane) {
 
   pane.entryLevels.hidden = config.tier !== "entry";
   if (config.tier === "entry") {
-    pane.entry.textContent = signal.entry == null ? "—" : formatPrice(signal.entry);
-    pane.stop.textContent = signal.stop == null ? "—" : formatPrice(signal.stop);
-    pane.target.textContent = signal.target == null ? "—" : formatPrice(signal.target);
-    pane.rewardRisk.textContent = signal.rewardRisk == null ? "—" : `1:${signal.rewardRisk.toFixed(2)}`;
+    const entrySignal = signal || { entry: null, stop: null, target: null, rewardRisk: null };
+    pane.entry.textContent = entrySignal.entry == null ? "—" : formatPrice(entrySignal.entry);
+    pane.stop.textContent = entrySignal.stop == null ? "—" : formatPrice(entrySignal.stop);
+    pane.target.textContent = entrySignal.target == null ? "—" : formatPrice(entrySignal.target);
+    pane.rewardRisk.textContent = entrySignal.rewardRisk == null ? "—" : `1:${entrySignal.rewardRisk.toFixed(2)}`;
   }
   pane.chartMessage.textContent = candles.length ? "" : `Loading Bybit ${config.key} candles…`;
   drawChart(pane, frame);
@@ -240,8 +245,17 @@ function drawChart(pane, frame) {
   const plotHeight = height - topGutter - bottomGutter;
   const chartCandles = frame.liveCandle ? [...frame.candles, frame.liveCandle] : frame.candles;
   const visible = chartCandles.slice(-75);
-  const minPrice = Math.min(...visible.map((candle) => candle.low));
-  const maxPrice = Math.max(...visible.map((candle) => candle.high));
+  const visibleTimes = new Set(visible.map((candle) => candle.time));
+  const visibleSignalMarkers = frame.config.tier === "entry"
+    ? frame.signalMarkers.filter((marker) => visibleTimes.has(marker.time))
+    : [];
+  const latestSignalMarker = visibleSignalMarkers[visibleSignalMarkers.length - 1];
+  const activeSignal = frame.signal?.action !== "WAIT" ? frame.signal : null;
+  const tradePlan = activeSignal || latestSignalMarker;
+  const visiblePrices = visible.flatMap((candle) => [candle.low, candle.high]);
+  if (tradePlan) visiblePrices.push(tradePlan.entry ?? tradePlan.price, tradePlan.stop, tradePlan.target);
+  const minPrice = Math.min(...visiblePrices.filter(Number.isFinite));
+  const maxPrice = Math.max(...visiblePrices.filter(Number.isFinite));
   const padding = (maxPrice - minPrice) * 0.08 || maxPrice * 0.0002;
   const bottom = minPrice - padding;
   const top = maxPrice + padding;
@@ -316,7 +330,7 @@ function drawChart(pane, frame) {
     context.fillText(frame.analysis.liquidityEvent.label, leftGutter + 4, y - 8);
   }
 
-  for (const marker of frame.signalMarkers.filter((item) => visibleIndexes.has(item.time))) {
+  for (const marker of visibleSignalMarkers) {
     const index = visibleIndexes.get(marker.time);
     const candle = visible[index];
     const x = leftGutter + slot * index + slot / 2;
@@ -343,11 +357,11 @@ function drawChart(pane, frame) {
     context.fillText(marker.action, x + (context.textAlign === "left" ? 7 : -7), markerY);
   }
 
-  if (frame.signal?.entry != null) {
+  if (tradePlan) {
     const levels = [
-      { price: frame.signal.entry, color: "#e7edf0", label: "Entry" },
-      { price: frame.signal.stop, color: "#f07173", label: "SL" },
-      { price: frame.signal.target, color: "#42daa0", label: "TP" },
+      { price: tradePlan.entry ?? tradePlan.price, color: "#e7edf0", label: "ENTRY" },
+      { price: tradePlan.stop, color: "#f07173", label: "SL" },
+      { price: tradePlan.target, color: "#42daa0", label: "TP" },
     ];
     for (const level of levels) {
       if (level.price < bottom || level.price > top) continue;
@@ -585,7 +599,7 @@ const presetButtons = Array.from(document.querySelectorAll(".preset-button"));
 const presetDescriptions = {
   "1D|4H": "Higher-timeframe direction, liquidity, supply, and demand.",
   "1H|15m": "Trend, breakout, reversal, order blocks, FVGs, and liquidity.",
-  "5m|1m": "Lower-timeframe confirmations, entries, stop loss, and 1:2+ risk-to-reward.",
+  "5m|1m": "BUY/SELL setups with entry, stop-loss (SL), and target (TP) shown on both charts.",
 };
 
 function updatePresetSelection() {

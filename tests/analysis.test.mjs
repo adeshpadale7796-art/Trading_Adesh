@@ -92,6 +92,9 @@ test("flags a bullish liquidity sweep followed by a confirmed structure break", 
     action: "BUY",
     time: candles[34].time,
     price: signal.entry,
+    stop: signal.stop,
+    target: signal.target,
+    rewardRisk: signal.rewardRisk,
   });
 });
 
@@ -115,6 +118,9 @@ test("flags a bearish liquidity sweep followed by a confirmed structure break", 
     action: "SELL",
     time: candles[34].time,
     price: signal.entry,
+    stop: signal.stop,
+    target: signal.target,
+    rewardRisk: signal.rewardRisk,
   });
 });
 
