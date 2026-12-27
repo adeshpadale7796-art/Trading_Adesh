@@ -1,4 +1,4 @@
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=candle-time-20261227";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=candle-countdown-v2-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -46,6 +46,7 @@ function createPane(id, initialTimeframe) {
     timeframe: initialTimeframe,
     selector: document.querySelector(`#timeframe-${id}`),
     canvas: document.querySelector(`#price-chart-${id}`),
+    countdown: document.querySelector(`#candle-countdown-${id}`),
     chartTitle: document.querySelector(`#chart-title-${id}`),
     chartMessage: document.querySelector(`#chart-message-${id}`),
     candleCount: document.querySelector(`#candle-count-${id}`),
@@ -118,6 +119,17 @@ function formatCandleTime(timestamp, timeframe, previousTimestamp) {
     return date.toLocaleString([], { month: "short", day: "numeric", ...timeOptions });
   }
   return date.toLocaleTimeString([], timeOptions);
+}
+
+function formatCountdown(milliseconds) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 function renderMarketStats(ticker, latest, previousClose) {
@@ -282,6 +294,9 @@ function drawChart(pane, frame) {
   const priceY = (value) => topGutter + ((top - value) / (top - bottom)) * plotHeight;
   const slot = plotWidth / visible.length;
   const candleWidth = Math.max(2, Math.min(8, slot * 0.58));
+  const latestCandle = frame.liveCandle || frame.candles[frame.candles.length - 1];
+  const countdownY = priceY(latestCandle.close) + 17;
+  pane.countdown.style.top = `${Math.max(12, Math.min(height - 14, countdownY))}px`;
 
   context.clearRect(0, 0, width, height);
   context.font = "10px 'DM Mono', Consolas, monospace";
@@ -442,6 +457,23 @@ function drawChart(pane, frame) {
         : "center";
     context.fillText(time, x, height - 3);
   });
+}
+
+function updateCandleCountdowns() {
+  const now = Date.now();
+  for (const pane of panes) {
+    const frame = frames.get(pane.timeframe);
+    const { durationMs } = frame.config;
+    const liveStart = frame.liveCandle?.time;
+    const candleStart = Number.isFinite(liveStart) && liveStart <= now && liveStart + durationMs > now
+      ? liveStart
+      : Math.floor(now / durationMs) * durationMs;
+    const remaining = candleStart + durationMs - now;
+    pane.countdown.textContent = formatCountdown(remaining);
+    pane.countdown.hidden = frame.candles.length === 0;
+    pane.countdown.setAttribute("aria-label", `${pane.countdown.textContent} remaining in the ${frame.config.key} candle`);
+    drawChart(pane, frame);
+  }
 }
 
 function validCandle(candle) {
@@ -635,6 +667,7 @@ async function refresh() {
     renderMarketStats(ticker, oneMinute[oneMinute.length - 1], oneMinute[oneMinute.length - 2].close);
     elements.snapshotTime.textContent = `UPDATED ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
     connectLiveFeed();
+    updateCandleCountdowns();
   } catch (error) {
     const message = error instanceof Error ? error.message : "An unexpected error occurred while loading market data.";
     elements.error.textContent = `${message} Check your connection and try again.`;
@@ -675,6 +708,7 @@ function setPaneTimeframe(pane, key) {
   pane.selector.value = key;
   updatePresetSelection();
   renderPane(pane);
+  updateCandleCountdowns();
 }
 
 panes.forEach((pane) => {
@@ -691,5 +725,7 @@ presetButtons.forEach((button) => {
 elements.refreshButton.addEventListener("click", refresh);
 window.addEventListener("resize", () => panes.forEach((pane) => renderPane(pane)));
 updatePresetSelection();
+updateCandleCountdowns();
+window.setInterval(updateCandleCountdowns, 1000);
 refresh();
 window.setInterval(refresh, REFRESH_INTERVAL);
