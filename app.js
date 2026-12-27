@@ -1,5 +1,5 @@
-import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-v2-20261227";
-import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-v2-20261227";
+import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-v3-20261227";
+import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-v3-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -381,7 +381,7 @@ function renderPane(pane) {
 
   pane.entryLevels.hidden = config.tier !== "entry";
   if (config.tier === "entry") {
-    const entrySignal = signal?.action !== "WAIT"
+    const entrySignal = signal && signal.action !== "WAIT"
       ? signal
       : marker
         ? { ...marker, entry: marker.price }
@@ -433,7 +433,7 @@ function drawChart(pane, frame) {
   const visibleTimes = new Set(visible.map((candle) => candle.time));
   const visibleConceptMarkers = frame.conceptMarkers.filter((marker) => visibleTimes.has(marker.time));
   const latestConceptMarker = visibleConceptMarkers[visibleConceptMarkers.length - 1];
-  const activeSignal = frame.signal?.action !== "WAIT" ? frame.signal : null;
+  const activeSignal = frame.signal && frame.signal.action !== "WAIT" ? frame.signal : null;
   const tradePlan = frame.config.tier === "entry"
     ? activeSignal || latestConceptMarker
     : null;
