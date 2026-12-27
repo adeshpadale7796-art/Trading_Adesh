@@ -1,4 +1,4 @@
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=signals-20261227";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=candle-time-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -101,6 +101,25 @@ function formatZone(zone) {
   return zone ? `${formatPrice(zone.low)} – ${formatPrice(zone.high)}` : "Not identified";
 }
 
+function formatCandleTime(timestamp, timeframe, previousTimestamp) {
+  const date = new Date(timestamp);
+  if (timeframe === "1D") {
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  const timeOptions = { hour: "2-digit", minute: "2-digit", hour12: false };
+  if (timeframe === "1H" || timeframe === "4H") {
+    return date.toLocaleString([], { month: "short", day: "numeric", ...timeOptions });
+  }
+
+  const crossedDate = previousTimestamp != null &&
+    date.toDateString() !== new Date(previousTimestamp).toDateString();
+  if (crossedDate) {
+    return date.toLocaleString([], { month: "short", day: "numeric", ...timeOptions });
+  }
+  return date.toLocaleTimeString([], timeOptions);
+}
+
 function renderMarketStats(ticker, latest, previousClose) {
   const price = Number(ticker.lastPrice);
   elements.lastPrice.textContent = Number.isFinite(price) ? formatPrice(price) : formatPrice(latest.close);
@@ -160,10 +179,11 @@ function renderPane(pane) {
   pane.canvas.setAttribute("aria-label", `BTCUSDT ${config.key} candlestick chart`);
   pane.candleCount.textContent = candles.length ? `${candles.length} candles` : "—";
   pane.chartLegend.textContent = config.tier === "context"
-    ? "Supply · demand · liquidity"
+    ? "Supply · demand · liquidity · local time"
     : config.tier === "structure"
-      ? "OB · FVG · liquidity"
-      : "BUY / SELL · entry · SL · TP";
+      ? "OB · FVG · liquidity · local time"
+      : "BUY/SELL · ENTRY · SL/TP · local time";
+  pane.chartLegend.title = "Candle times use your device's local timezone.";
   pane.focus.textContent = config.tier === "context"
     ? `${config.key} DIRECTION · LIQUIDITY · SUPPLY / DEMAND`
     : config.tier === "structure"
@@ -380,14 +400,48 @@ function drawChart(pane, frame) {
     context.setLineDash([]);
   }
 
-  const firstTime = new Date(visible[0].time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  const lastTime = new Date(visible[visible.length - 1].time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const detailedLabels = frame.config.key === "1H" || frame.config.key === "4H";
+  const minimumLabelSpacing = frame.config.key === "1D" ? 58 : detailedLabels ? 72 : 48;
+  const maximumLabels = Math.max(2, Math.floor(plotWidth / minimumLabelSpacing));
+  const labelStep = Math.max(1, Math.ceil((visible.length - 1) / (maximumLabels - 1)));
+  const timeLabelIndexes = [];
+  for (let index = 0; index < visible.length; index += labelStep) {
+    timeLabelIndexes.push(index);
+  }
+  const lastIndex = visible.length - 1;
+  if (lastIndex - timeLabelIndexes[timeLabelIndexes.length - 1] >= Math.floor(labelStep * 0.6)) {
+    timeLabelIndexes.push(lastIndex);
+  }
+
   context.fillStyle = "#84939e";
   context.textBaseline = "bottom";
-  context.textAlign = "left";
-  context.fillText(firstTime, leftGutter, height - 3);
-  context.textAlign = "right";
-  context.fillText(lastTime, leftGutter + plotWidth, height - 3);
+  context.font = "9px 'DM Mono', Consolas, monospace";
+  context.strokeStyle = "#45525c";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(leftGutter, topGutter + plotHeight + 0.5);
+  context.lineTo(leftGutter + plotWidth, topGutter + plotHeight + 0.5);
+  context.stroke();
+
+  timeLabelIndexes.forEach((index, labelIndex) => {
+    const x = leftGutter + slot * index + slot / 2;
+    const time = formatCandleTime(
+      visible[index].time,
+      frame.config.key,
+      labelIndex > 0 ? visible[timeLabelIndexes[labelIndex - 1]].time : null,
+    );
+    const labelWidth = context.measureText(time).width;
+    context.beginPath();
+    context.moveTo(x + 0.5, topGutter + plotHeight);
+    context.lineTo(x + 0.5, topGutter + plotHeight + 3);
+    context.stroke();
+    context.textAlign = x - labelWidth / 2 < leftGutter
+      ? "left"
+      : x + labelWidth / 2 > leftGutter + plotWidth
+        ? "right"
+        : "center";
+    context.fillText(time, x, height - 3);
+  });
 }
 
 function validCandle(candle) {
