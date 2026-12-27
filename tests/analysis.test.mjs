@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analyzeCandles, findSignalMarkers, formatPrice } from "../analysis.js";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "../analysis.js";
 
 function makeCandles(count) {
   return Array.from({ length: count }, (_, index) => {
@@ -16,8 +16,60 @@ function makeCandles(count) {
   });
 }
 
+function makeBullishStructure() {
+  const candles = Array.from({ length: 24 }, (_, index) => ({
+    time: index * 60_000,
+    open: 100,
+    high: 101,
+    low: 99,
+    close: 100,
+    volume: 1,
+  }));
+  candles[7] = { ...candles[7], high: 105 };
+  candles[10] = { ...candles[10], low: 95 };
+  candles[15] = { ...candles[15], high: 110 };
+  candles[18] = { ...candles[18], low: 98 };
+  candles[21] = { ...candles[21], open: 99.5, high: 100, low: 97, close: 99 };
+  candles[22] = { ...candles[22], open: 99, high: 101, low: 96, close: 97 };
+  candles[23] = { ...candles[23], open: 100, high: 112, low: 100, close: 111 };
+  return candles;
+}
+
 test("waits when there are not enough closed candles", () => {
   assert.equal(analyzeCandles(makeCandles(11)).action, "WAIT");
+});
+
+test("analyzes higher-timeframe trend, BOS, liquidity sweeps, and zones", () => {
+  const candles = makeBullishStructure();
+  const analysis = analyzeMarketStructure(candles);
+
+  assert.equal(analysis.trend, "Bullish · HH / HL");
+  assert.equal(analysis.trendDirection, "BUY");
+  assert.equal(analysis.breakout, "Bullish structure break");
+  assert.equal(analysis.liquidity, "Sell-side liquidity swept");
+  assert.deepEqual(analysis.liquidityEvent, {
+    time: candles[21].time,
+    price: 98,
+    label: "SSL swept",
+  });
+  assert.ok(analysis.orderBlock);
+  assert.deepEqual(analysis.supply, { low: 100, high: 110 });
+  assert.deepEqual(analysis.demand, { low: 98, high: 100 });
+});
+
+test("finds the latest unfilled fair-value gap", () => {
+  const candles = makeCandles(20);
+  candles[17] = { ...candles[17], high: 101 };
+  candles[19] = { ...candles[19], open: 104, high: 105, low: 102, close: 103 };
+
+  const analysis = analyzeMarketStructure(candles);
+
+  assert.deepEqual(analysis.fvg, {
+    low: 101,
+    high: 102,
+    direction: "bullish",
+    time: candles[19].time,
+  });
 });
 
 test("flags a bullish liquidity sweep followed by a confirmed structure break", () => {

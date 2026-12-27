@@ -1,4 +1,4 @@
-import { analyzeCandles, findSignalMarkers, formatPrice } from "./analysis.js";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -7,6 +7,25 @@ const REFRESH_INTERVAL = 60_000;
 const LIVE_RETRY_DELAY = 3_000;
 const LIVE_PING_INTERVAL = 20_000;
 const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+const TIMEFRAMES = [
+  { key: "1D", interval: "D", durationMs: 86_400_000, tier: "context" },
+  { key: "4H", interval: "240", durationMs: 14_400_000, tier: "context" },
+  { key: "1H", interval: "60", durationMs: 3_600_000, tier: "structure" },
+  { key: "15m", interval: "15", durationMs: 900_000, tier: "structure" },
+  { key: "5m", interval: "5", durationMs: 300_000, tier: "entry" },
+  { key: "1m", interval: "1", durationMs: 60_000, tier: "entry" },
+];
+
+const timeframeByInterval = new Map(TIMEFRAMES.map((timeframe) => [timeframe.interval, timeframe]));
+const frames = new Map(TIMEFRAMES.map((config) => [config.key, {
+  config,
+  candles: [],
+  liveCandle: null,
+  analysis: null,
+  signal: null,
+  signalMarkers: [],
+}]));
 
 const elements = {
   status: document.querySelector("#connection-status"),
@@ -17,37 +36,51 @@ const elements = {
   dayHigh: document.querySelector("#day-high"),
   dayLow: document.querySelector("#day-low"),
   dayTurnover: document.querySelector("#day-turnover"),
+  workspaceDescription: document.querySelector("#workspace-description"),
   error: document.querySelector("#error-message"),
 };
 
-function createFrame(interval, label, durationMs) {
+function createPane(id, initialTimeframe) {
   return {
-    interval,
-    label,
-    durationMs,
-    candles: [],
-    liveCandle: null,
-    currentSignal: null,
-    signalMarkers: [],
-    canvas: document.querySelector(`#price-chart-${interval}m`),
-    chartMessage: document.querySelector(`#chart-message-${interval}m`),
-    candleCount: document.querySelector(`#candle-count-${interval}m`),
-    signalCard: document.querySelector(`#signal-card-${interval}m`),
-    signalLabel: document.querySelector(`#signal-label-${interval}m`),
-    signalAction: document.querySelector(`#signal-action-${interval}m`),
-    signalSummary: document.querySelector(`#signal-summary-${interval}m`),
-    entry: document.querySelector(`#entry-level-${interval}m`),
-    stop: document.querySelector(`#stop-level-${interval}m`),
-    target: document.querySelector(`#target-level-${interval}m`),
-    rewardRisk: document.querySelector(`#reward-risk-${interval}m`),
-    reasons: document.querySelector(`#signal-reasons-${interval}m`),
+    id,
+    timeframe: initialTimeframe,
+    selector: document.querySelector(`#timeframe-${id}`),
+    canvas: document.querySelector(`#price-chart-${id}`),
+    chartTitle: document.querySelector(`#chart-title-${id}`),
+    chartMessage: document.querySelector(`#chart-message-${id}`),
+    candleCount: document.querySelector(`#candle-count-${id}`),
+    chartLegend: document.querySelector(`#chart-legend-${id}`),
+    focus: document.querySelector(`#analysis-focus-${id}`),
+    signalCard: document.querySelector(`#signal-card-${id}`),
+    signalLabel: document.querySelector(`#signal-label-${id}`),
+    signalAction: document.querySelector(`#signal-action-${id}`),
+    signalSummary: document.querySelector(`#signal-summary-${id}`),
+    metricRows: Object.fromEntries(
+      ["trend", "liquidity", "supply", "demand", "breakout", "reversal", "orderBlock", "fvg"]
+        .map((metric) => [metric, document.querySelector(`#metric-${metric.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}-${id}`)?.closest("[data-metric]")]),
+    ),
+    metricValues: {
+      trend: document.querySelector(`#metric-trend-${id}`),
+      liquidity: document.querySelector(`#metric-liquidity-${id}`),
+      supply: document.querySelector(`#metric-supply-${id}`),
+      demand: document.querySelector(`#metric-demand-${id}`),
+      breakout: document.querySelector(`#metric-breakout-${id}`),
+      reversal: document.querySelector(`#metric-reversal-${id}`),
+      orderBlock: document.querySelector(`#metric-order-block-${id}`),
+      fvg: document.querySelector(`#metric-fvg-${id}`),
+    },
+    entryLevels: document.querySelector(`#entry-levels-${id}`),
+    entry: document.querySelector(`#entry-${id}`),
+    stop: document.querySelector(`#stop-${id}`),
+    target: document.querySelector(`#target-${id}`),
+    rewardRisk: document.querySelector(`#reward-risk-${id}`),
   };
 }
 
-const frames = {
-  "1": createFrame("1", "1-minute", 60_000),
-  "5": createFrame("5", "5-minute", 300_000),
-};
+const panes = [
+  createPane("left", "1D"),
+  createPane("right", "4H"),
+];
 
 let isLoading = false;
 let liveSocket = null;
@@ -60,8 +93,11 @@ function setStatus(message, isError = false) {
 }
 
 function formatTurnover(value) {
-  if (!Number.isFinite(value)) return "—";
-  return numberFormat.format(value);
+  return Number.isFinite(value) ? numberFormat.format(value) : "—";
+}
+
+function formatZone(zone) {
+  return zone ? `${formatPrice(zone.low)} – ${formatPrice(zone.high)}` : "Not identified";
 }
 
 function renderMarketStats(ticker, latest, previousClose) {
@@ -74,41 +110,129 @@ function renderMarketStats(ticker, latest, previousClose) {
   const change = previousClose ? ((latest.close / previousClose) - 1) * 100 : 0;
   const direction = change > 0 ? "up" : change < 0 ? "down" : "";
   elements.priceChange.className = `stat-change ${direction}`.trim();
-  elements.priceChange.textContent = `${change > 0 ? "+" : ""}${change.toFixed(2)}% since previous candle`;
+  elements.priceChange.textContent = `${change > 0 ? "+" : ""}${change.toFixed(2)}% since previous 1m close`;
 }
 
-function renderSignal(frame, signal) {
-  const setup = signal.action.toLowerCase();
-  frame.signalCard.className = `signal-card ${setup}`;
-  frame.signalLabel.textContent = signal.action === "WAIT" ? "NO CONFIRMED SETUP" : `${signal.action} SETUP · CLOSED CANDLE`;
-  frame.signalAction.textContent = signal.action;
-  frame.signalSummary.textContent = signal.summary;
-  frame.entry.textContent = signal.entry == null ? "—" : formatPrice(signal.entry);
-  frame.stop.textContent = signal.stop == null ? "—" : formatPrice(signal.stop);
-  frame.target.textContent = signal.target == null ? "—" : formatPrice(signal.target);
-  frame.rewardRisk.textContent = signal.rewardRisk == null ? "—" : `1:${signal.rewardRisk.toFixed(2)}`;
-
-  frame.reasons.replaceChildren(...signal.reasons.map((reason) => {
-    const item = document.createElement("li");
-    item.textContent = reason;
-    return item;
-  }));
+function paneMetricsForTier(tier) {
+  if (tier === "context") return ["trend", "liquidity", "supply", "demand"];
+  if (tier === "structure") return ["trend", "breakout", "reversal", "orderBlock", "fvg", "liquidity"];
+  return ["trend", "breakout", "liquidity", "orderBlock", "fvg"];
 }
 
-function drawChart(frame) {
-  const canvas = frame.canvas;
-  const context = canvas.getContext("2d");
+function paneStatus(frame, analysis) {
+  if (frame.config.tier === "entry") {
+    const signal = frame.signal || {
+      action: "WAIT",
+      summary: "Waiting for enough completed candles to assess an entry.",
+    };
+    const tone = signal.action === "BUY" ? "buy" : signal.action === "SELL" ? "sell" : "wait";
+    return {
+      tone,
+      label: `${frame.config.key} ENTRY CHECK · CLOSED CANDLE`,
+      action: signal.action,
+      summary: signal.summary,
+    };
+  }
+
+  const direction = analysis.breakout.startsWith("Bullish")
+    ? "BUY"
+    : analysis.breakout.startsWith("Bearish")
+      ? "SELL"
+      : analysis.trendDirection;
+  const tone = direction === "BUY" ? "buy" : direction === "SELL" ? "sell" : "wait";
+  const action = direction === "BUY" ? "BULLISH" : direction === "SELL" ? "BEARISH" : "RANGE";
+  const label = frame.config.tier === "context" ? "DIRECTIONAL CONTEXT" : "TREND & STRUCTURE";
+  const summary = frame.config.tier === "context"
+    ? `Higher-timeframe read: ${analysis.trend.toLowerCase()}. Use liquidity and zones as context, not an entry.`
+    : `${analysis.breakout}. ${analysis.reversal}.`;
+  return { tone, label, action, summary };
+}
+
+function renderPane(pane) {
+  const frame = frames.get(pane.timeframe);
+  if (!frame) return;
+  const { config, analysis, signal, candles } = frame;
+  pane.selector.value = config.key;
+  pane.chartTitle.textContent = `BTC / USDT · ${config.key}`;
+  pane.canvas.setAttribute("aria-label", `BTCUSDT ${config.key} candlestick chart`);
+  pane.candleCount.textContent = candles.length ? `${candles.length} candles` : "—";
+  pane.chartLegend.textContent = config.tier === "context"
+    ? "Supply · demand · liquidity"
+    : config.tier === "structure"
+      ? "OB · FVG · liquidity"
+      : "BUY / SELL · entry levels";
+  pane.focus.textContent = config.tier === "context"
+    ? `${config.key} DIRECTION · LIQUIDITY · SUPPLY / DEMAND`
+    : config.tier === "structure"
+      ? `${config.key} TREND · BREAKOUT · REVERSAL`
+      : `${config.key} CONFIRMATION · ENTRY`;
+
+  const result = paneStatus(frame, analysis || {
+    trend: "Waiting for candles",
+    trendDirection: null,
+    breakout: "Not confirmed",
+    reversal: "Not confirmed",
+  });
+  pane.signalCard.className = `signal-card ${result.tone}`;
+  pane.signalLabel.textContent = result.label;
+  pane.signalAction.textContent = result.action;
+  pane.signalSummary.textContent = result.summary;
+
+  const metricValues = {
+    trend: analysis?.trend || "Waiting for candles",
+    liquidity: analysis?.liquidity || "Waiting for candles",
+    supply: formatZone(analysis?.supply),
+    demand: formatZone(analysis?.demand),
+    breakout: analysis?.breakout || "Waiting for candles",
+    reversal: analysis?.reversal || "Waiting for candles",
+    orderBlock: formatZone(analysis?.orderBlock),
+    fvg: formatZone(analysis?.fvg),
+  };
+  const visibleMetrics = new Set(paneMetricsForTier(config.tier));
+  for (const [metric, row] of Object.entries(pane.metricRows)) {
+    row.hidden = !visibleMetrics.has(metric);
+    pane.metricValues[metric].textContent = metricValues[metric];
+  }
+
+  pane.entryLevels.hidden = config.tier !== "entry";
+  if (config.tier === "entry") {
+    pane.entry.textContent = signal.entry == null ? "—" : formatPrice(signal.entry);
+    pane.stop.textContent = signal.stop == null ? "—" : formatPrice(signal.stop);
+    pane.target.textContent = signal.target == null ? "—" : formatPrice(signal.target);
+    pane.rewardRisk.textContent = signal.rewardRisk == null ? "—" : `1:${signal.rewardRisk.toFixed(2)}`;
+  }
+  pane.chartMessage.textContent = candles.length ? "" : `Loading Bybit ${config.key} candles…`;
+  drawChart(pane, frame);
+}
+
+function chartZones(frame) {
+  const analysis = frame.analysis;
+  if (!analysis) return [];
+  if (frame.config.tier === "context") {
+    return [
+      { zone: analysis.supply, color: "rgba(240, 113, 115, 0.10)", label: "Supply" },
+      { zone: analysis.demand, color: "rgba(66, 218, 160, 0.10)", label: "Demand" },
+    ];
+  }
+  return [
+    { zone: analysis.orderBlock, color: analysis.orderBlock?.direction === "bullish" ? "rgba(66, 218, 160, 0.12)" : "rgba(240, 113, 115, 0.12)", label: "Order block" },
+    { zone: analysis.fvg, color: "rgba(130, 155, 226, 0.13)", label: "FVG" },
+  ];
+}
+
+function drawChart(pane, frame) {
+  const context = pane.canvas.getContext("2d");
   if (!context || frame.candles.length === 0) return;
 
-  const bounds = canvas.getBoundingClientRect();
+  const bounds = pane.canvas.getBoundingClientRect();
   const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.floor(bounds.width * ratio));
-  canvas.height = Math.max(1, Math.floor(bounds.height * ratio));
+  pane.canvas.width = Math.max(1, Math.floor(bounds.width * ratio));
+  pane.canvas.height = Math.max(1, Math.floor(bounds.height * ratio));
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
 
   const width = bounds.width;
   const height = bounds.height;
-  const rightGutter = 70;
+  const rightGutter = 69;
   const leftGutter = 5;
   const topGutter = 14;
   const bottomGutter = 23;
@@ -143,6 +267,19 @@ function drawChart(frame) {
     context.fillText(formatPrice(price), width - 2, y);
   }
 
+  for (const { zone, color, label } of chartZones(frame)) {
+    if (!zone || zone.high < bottom || zone.low > top) continue;
+    const yTop = Math.max(topGutter, priceY(zone.high));
+    const yBottom = Math.min(topGutter + plotHeight, priceY(zone.low));
+    if (yBottom <= yTop) continue;
+    context.fillStyle = color;
+    context.fillRect(leftGutter, yTop, plotWidth, yBottom - yTop);
+    context.fillStyle = "#aab8c0";
+    context.textAlign = "left";
+    context.textBaseline = "top";
+    context.fillText(label, leftGutter + 3, yTop + 2);
+  }
+
   visible.forEach((candle, index) => {
     const x = leftGutter + slot * index + slot / 2;
     const rising = candle.close >= candle.open;
@@ -165,8 +302,21 @@ function drawChart(frame) {
   });
 
   const visibleIndexes = new Map(visible.map((candle, index) => [candle.time, index]));
-  const visibleMarkers = frame.signalMarkers.filter((marker) => visibleIndexes.has(marker.time));
-  for (const marker of visibleMarkers) {
+  if (frame.analysis?.liquidityEvent && visibleIndexes.has(frame.analysis.liquidityEvent.time)) {
+    const y = priceY(frame.analysis.liquidityEvent.price);
+    context.strokeStyle = "#d7b96e";
+    context.setLineDash([3, 4]);
+    context.beginPath();
+    context.moveTo(leftGutter, y);
+    context.lineTo(leftGutter + plotWidth, y);
+    context.stroke();
+    context.setLineDash([]);
+    context.fillStyle = "#d7b96e";
+    context.textAlign = "left";
+    context.fillText(frame.analysis.liquidityEvent.label, leftGutter + 4, y - 8);
+  }
+
+  for (const marker of frame.signalMarkers.filter((item) => visibleIndexes.has(item.time))) {
     const index = visibleIndexes.get(marker.time);
     const candle = visible[index];
     const x = leftGutter + slot * index + slot / 2;
@@ -174,8 +324,7 @@ function drawChart(frame) {
     const markerY = isBuy
       ? Math.min(height - bottomGutter - 8, priceY(candle.low) + 12)
       : Math.max(topGutter + 8, priceY(candle.high) - 12);
-    const color = isBuy ? "#42daa0" : "#f07173";
-    context.fillStyle = color;
+    context.fillStyle = isBuy ? "#42daa0" : "#f07173";
     context.beginPath();
     if (isBuy) {
       context.moveTo(x, markerY - 5);
@@ -194,27 +343,37 @@ function drawChart(frame) {
     context.fillText(marker.action, x + (context.textAlign === "left" ? 7 : -7), markerY);
   }
 
-  const firstTime = new Date(visible[0].time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const lastTime = new Date(visible[visible.length - 1].time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (frame.signal?.entry != null) {
+    const levels = [
+      { price: frame.signal.entry, color: "#e7edf0", label: "Entry" },
+      { price: frame.signal.stop, color: "#f07173", label: "SL" },
+      { price: frame.signal.target, color: "#42daa0", label: "TP" },
+    ];
+    for (const level of levels) {
+      if (level.price < bottom || level.price > top) continue;
+      const y = priceY(level.price);
+      context.strokeStyle = level.color;
+      context.setLineDash([4, 4]);
+      context.beginPath();
+      context.moveTo(leftGutter, y);
+      context.lineTo(leftGutter + plotWidth, y);
+      context.stroke();
+      context.fillStyle = level.color;
+      context.textAlign = "right";
+      context.textBaseline = "bottom";
+      context.fillText(`${level.label} ${formatPrice(level.price)}`, leftGutter + plotWidth - 3, y - 2);
+    }
+    context.setLineDash([]);
+  }
+
+  const firstTime = new Date(visible[0].time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const lastTime = new Date(visible[visible.length - 1].time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   context.fillStyle = "#84939e";
-  context.textAlign = "left";
   context.textBaseline = "bottom";
+  context.textAlign = "left";
   context.fillText(firstTime, leftGutter, height - 3);
   context.textAlign = "right";
   context.fillText(lastTime, leftGutter + plotWidth, height - 3);
-
-  if (frame.currentSignal && frame.currentSignal.entry != null) {
-    const y = priceY(frame.currentSignal.entry);
-    context.strokeStyle = frame.currentSignal.action === "BUY" ? "#42daa0" : "#f07173";
-    context.globalAlpha = 0.8;
-    context.setLineDash([4, 4]);
-    context.beginPath();
-    context.moveTo(leftGutter, y);
-    context.lineTo(leftGutter + plotWidth, y);
-    context.stroke();
-    context.setLineDash([]);
-    context.globalAlpha = 1;
-  }
 }
 
 function validCandle(candle) {
@@ -222,6 +381,15 @@ function validCandle(candle) {
     candle.high >= candle.low &&
     candle.high >= Math.max(candle.open, candle.close) &&
     candle.low <= Math.min(candle.open, candle.close);
+}
+
+function updateFrame(frame) {
+  frame.analysis = analyzeMarketStructure(frame.candles);
+  frame.signal = frame.config.tier === "entry" ? analyzeCandles(frame.candles) : null;
+  frame.signalMarkers = frame.config.tier === "entry" ? findSignalMarkers(frame.candles) : [];
+  for (const pane of panes) {
+    if (pane.timeframe === frame.config.key) renderPane(pane);
+  }
 }
 
 function applyLiveKline(frame, row) {
@@ -242,24 +410,26 @@ function applyLiveKline(frame, row) {
     frame.candles.sort((a, b) => a.time - b.time);
     frame.candles = frame.candles.slice(-CANDLE_COUNT);
     frame.liveCandle = null;
-    frame.currentSignal = analyzeCandles(frame.candles);
-    frame.signalMarkers = findSignalMarkers(frame.candles);
-    renderSignal(frame, frame.currentSignal);
-    if (frame.interval === "1") {
+    updateFrame(frame);
+
+    if (frame.config.key === "1m") {
       const previous = frame.candles[frame.candles.length - 2];
+      elements.lastPrice.textContent = formatPrice(candle.close);
       if (previous) {
-        elements.priceChange.textContent = `${candle.close > previous.close ? "+" : ""}${(((candle.close / previous.close) - 1) * 100).toFixed(2)}% since previous candle`;
-        elements.priceChange.className = `stat-change ${candle.close > previous.close ? "up" : candle.close < previous.close ? "down" : ""}`.trim();
+        const change = ((candle.close / previous.close) - 1) * 100;
+        elements.priceChange.textContent = `${change > 0 ? "+" : ""}${change.toFixed(2)}% since previous 1m close`;
+        elements.priceChange.className = `stat-change ${change > 0 ? "up" : change < 0 ? "down" : ""}`.trim();
       }
     }
-    frame.candleCount.textContent = `${frame.candles.length} candles`;
   } else if (frame.candles.length > 0 && candle.time > frame.candles[frame.candles.length - 1].time) {
     frame.liveCandle = candle;
+    for (const pane of panes) {
+      if (pane.timeframe === frame.config.key) drawChart(pane, frame);
+    }
+    if (frame.config.key === "1m") elements.lastPrice.textContent = formatPrice(candle.close);
   } else {
     frame.liveCandle = null;
   }
-  if (frame.interval === "1") elements.lastPrice.textContent = formatPrice(candle.close);
-  drawChart(frame);
 }
 
 function scheduleLiveReconnect() {
@@ -271,11 +441,15 @@ function scheduleLiveReconnect() {
 }
 
 function connectLiveFeed() {
-  if (liveSocket && (liveSocket.readyState === WebSocket.OPEN || liveSocket.readyState === WebSocket.CONNECTING)) return;
+  if (liveSocket?.readyState === WebSocket.OPEN) {
+    setStatus("Bybit live feed · connected");
+    return;
+  }
+  if (liveSocket?.readyState === WebSocket.CONNECTING) return;
   setStatus("Connecting live price feed…");
   try {
     liveSocket = new WebSocket(LIVE_URL);
-  } catch (error) {
+  } catch {
     setStatus("Live feed unavailable; retrying…", true);
     scheduleLiveReconnect();
     return;
@@ -284,7 +458,10 @@ function connectLiveFeed() {
   liveSocket.addEventListener("open", () => {
     liveSocket.send(JSON.stringify({
       op: "subscribe",
-      args: ["kline.1.BTCUSDT", "kline.5.BTCUSDT", "tickers.BTCUSDT"],
+      args: [
+        ...TIMEFRAMES.map((timeframe) => `kline.${timeframe.interval}.BTCUSDT`),
+        "tickers.BTCUSDT",
+      ],
     }));
     if (livePing !== null) window.clearInterval(livePing);
     livePing = window.setInterval(() => {
@@ -299,16 +476,15 @@ function connectLiveFeed() {
     try {
       const message = JSON.parse(event.data);
       if (message.topic === "tickers.BTCUSDT" && message.data) {
-        const ticker = message.data;
-        const oneMinuteCandles = frames["1"].candles;
-        if (oneMinuteCandles.length > 0) {
-          renderMarketStats(ticker, oneMinuteCandles[oneMinuteCandles.length - 1], oneMinuteCandles[oneMinuteCandles.length - 2]?.close);
+        const oneMinute = frames.get("1m").candles;
+        if (oneMinute.length > 0) {
+          renderMarketStats(message.data, oneMinute[oneMinute.length - 1], oneMinute[oneMinute.length - 2]?.close);
         }
       }
-      const klineMatch = /^kline\.([15])\.BTCUSDT$/.exec(message.topic || "");
-      if (klineMatch && Array.isArray(message.data)) {
-        const frame = frames[klineMatch[1]];
-        for (const row of message.data) applyLiveKline(frame, row);
+      const match = /^kline\.([A-Za-z0-9]+)\.BTCUSDT$/.exec(message.topic || "");
+      const config = match ? timeframeByInterval.get(match[1]) : null;
+      if (config && Array.isArray(message.data)) {
+        for (const row of message.data) applyLiveKline(frames.get(config.key), row);
       }
     } catch (error) {
       console.error("Unable to process Bybit live market data.", error);
@@ -335,9 +511,9 @@ async function fetchJson(path, label) {
   return payload.result;
 }
 
-function parseClosedCandles(result, frame, currentTime) {
+function parseClosedCandles(result, timeframe, currentTime) {
   if (!Array.isArray(result.list) || result.list.length === 0) {
-    throw new Error(`Bybit did not return BTCUSDT ${frame.label} candles.`);
+    throw new Error(`Bybit did not return BTCUSDT ${timeframe.key} candles.`);
   }
   const candles = result.list.map((row) => ({
     time: Number(row[0]),
@@ -348,10 +524,10 @@ function parseClosedCandles(result, frame, currentTime) {
     volume: Number(row[5]),
   })).filter(validCandle)
     .sort((a, b) => a.time - b.time)
-    .filter((candle) => candle.time + frame.durationMs <= currentTime);
+    .filter((candle) => candle.time + timeframe.durationMs <= currentTime);
 
   if (candles.length < 12) {
-    throw new Error(`Not enough completed BTCUSDT ${frame.label} candles were returned by Bybit.`);
+    throw new Error(`Not enough completed BTCUSDT ${timeframe.key} candles were returned by Bybit.`);
   }
   return candles;
 }
@@ -364,30 +540,31 @@ async function refresh() {
   setStatus("Refreshing market data…");
 
   try {
-    const [oneMinuteResult, fiveMinuteResult, tickerResult] = await Promise.all([
-      fetchJson(`/v5/market/kline?category=spot&symbol=BTCUSDT&interval=1&limit=${CANDLE_COUNT}`, "1-minute candles"),
-      fetchJson(`/v5/market/kline?category=spot&symbol=BTCUSDT&interval=5&limit=${CANDLE_COUNT}`, "5-minute candles"),
+    const requests = TIMEFRAMES.map((timeframe) =>
+      fetchJson(`/v5/market/kline?category=spot&symbol=BTCUSDT&interval=${timeframe.interval}&limit=${CANDLE_COUNT}`, `${timeframe.key} candles`),
+    );
+    const [results, tickerResult] = await Promise.all([
+      Promise.all(requests),
       fetchJson("/v5/market/tickers?category=spot&symbol=BTCUSDT", "Ticker"),
     ]);
-    const currentTime = Date.now();
     const ticker = tickerResult.list && tickerResult.list[0];
     if (!ticker) throw new Error("Bybit did not return a BTCUSDT ticker.");
 
-    for (const [interval, result] of [["1", oneMinuteResult], ["5", fiveMinuteResult]]) {
-      const frame = frames[interval];
-      frame.candles = parseClosedCandles(result, frame, currentTime);
+    const currentTime = Date.now();
+    TIMEFRAMES.forEach((timeframe, index) => {
+      const frame = frames.get(timeframe.key);
+      frame.candles = parseClosedCandles(results[index], timeframe, currentTime);
       if (frame.liveCandle && frame.liveCandle.time <= frame.candles[frame.candles.length - 1].time) {
         frame.liveCandle = null;
       }
-      frame.currentSignal = analyzeCandles(frame.candles);
-      frame.signalMarkers = findSignalMarkers(frame.candles);
-      renderSignal(frame, frame.currentSignal);
-      drawChart(frame);
-      frame.chartMessage.textContent = "";
-      frame.candleCount.textContent = `${frame.candles.length} candles`;
-    }
-    const oneMinuteCandles = frames["1"].candles;
-    renderMarketStats(ticker, oneMinuteCandles[oneMinuteCandles.length - 1], oneMinuteCandles[oneMinuteCandles.length - 2].close);
+      frame.analysis = analyzeMarketStructure(frame.candles);
+      frame.signal = timeframe.tier === "entry" ? analyzeCandles(frame.candles) : null;
+      frame.signalMarkers = timeframe.tier === "entry" ? findSignalMarkers(frame.candles) : [];
+    });
+
+    for (const pane of panes) renderPane(pane);
+    const oneMinute = frames.get("1m").candles;
+    renderMarketStats(ticker, oneMinute[oneMinute.length - 1], oneMinute[oneMinute.length - 2].close);
     elements.snapshotTime.textContent = `UPDATED ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
     connectLiveFeed();
   } catch (error) {
@@ -395,8 +572,8 @@ async function refresh() {
     elements.error.textContent = `${message} Check your connection and try again.`;
     elements.error.hidden = false;
     setStatus("Market data unavailable", true);
-    for (const frame of Object.values(frames)) {
-      if (frame.candles.length === 0) frame.chartMessage.textContent = message;
+    for (const pane of panes) {
+      if (frames.get(pane.timeframe).candles.length === 0) pane.chartMessage.textContent = message;
     }
   } finally {
     isLoading = false;
@@ -404,7 +581,47 @@ async function refresh() {
   }
 }
 
+const presetButtons = Array.from(document.querySelectorAll(".preset-button"));
+const presetDescriptions = {
+  "1D|4H": "Higher-timeframe direction, liquidity, supply, and demand.",
+  "1H|15m": "Trend, breakout, reversal, order blocks, FVGs, and liquidity.",
+  "5m|1m": "Lower-timeframe confirmations, entries, stop loss, and 1:2+ risk-to-reward.",
+};
+
+function updatePresetSelection() {
+  const active = presetButtons.find((button) =>
+    button.dataset.left === panes[0].timeframe && button.dataset.right === panes[1].timeframe,
+  );
+  presetButtons.forEach((button) => {
+    button.classList.toggle("active", button === active);
+    button.setAttribute("aria-pressed", String(button === active));
+  });
+  elements.workspaceDescription.textContent = active
+    ? presetDescriptions[`${active.dataset.left}|${active.dataset.right}`]
+    : `Custom comparison: ${panes[0].timeframe} and ${panes[1].timeframe}.`;
+}
+
+function setPaneTimeframe(pane, key) {
+  if (!frames.has(key)) return;
+  pane.timeframe = key;
+  pane.selector.value = key;
+  updatePresetSelection();
+  renderPane(pane);
+}
+
+panes.forEach((pane) => {
+  pane.selector.addEventListener("change", () => setPaneTimeframe(pane, pane.selector.value));
+});
+
+presetButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    setPaneTimeframe(panes[0], button.dataset.left);
+    setPaneTimeframe(panes[1], button.dataset.right);
+  });
+});
+
 elements.refreshButton.addEventListener("click", refresh);
-window.addEventListener("resize", () => Object.values(frames).forEach(drawChart));
+window.addEventListener("resize", () => panes.forEach((pane) => renderPane(pane)));
+updatePresetSelection();
 refresh();
 window.setInterval(refresh, REFRESH_INTERVAL);

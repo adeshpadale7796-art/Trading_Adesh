@@ -55,16 +55,69 @@ function detectSweep(candles, swingLows, swingHighs, direction) {
     const swept = direction === "BUY"
       ? candle.low < swing.price && candle.close > swing.price
       : candle.high > swing.price && candle.close < swing.price;
-    if (swept) return { candle, swing };
+    if (swept) return { candle, swing, index };
   }
   return null;
 }
 
 function hasFairValueGap(candles, direction) {
-  if (candles.length < 3) return false;
-  const older = candles[candles.length - 3];
-  const latest = candles[candles.length - 1];
-  return direction === "BUY" ? latest.low > older.high : latest.high < older.low;
+  return findFairValueGap(candles, direction) !== null;
+}
+
+function latestFairValueGap(candles) {
+  const bullish = findFairValueGap(candles, "BUY");
+  const bearish = findFairValueGap(candles, "SELL");
+  if (!bullish) return bearish;
+  if (!bearish) return bullish;
+  return bullish.time > bearish.time ? bullish : bearish;
+}
+
+function findFairValueGap(candles, direction) {
+  if (candles.length < 3) return null;
+  const firstMiddle = Math.max(1, candles.length - 24);
+  for (let middleIndex = candles.length - 2; middleIndex >= firstMiddle; middleIndex -= 1) {
+    const older = candles[middleIndex - 1];
+    const latest = candles[middleIndex + 1];
+    const bullishGap = direction === "BUY" && latest.low > older.high;
+    const bearishGap = direction === "SELL" && latest.high < older.low;
+    if (!bullishGap && !bearishGap) continue;
+    const zone = bullishGap
+      ? { low: older.high, high: latest.low, direction: "bullish" }
+      : { low: latest.high, high: older.low, direction: "bearish" };
+    const laterCandles = candles.slice(middleIndex + 2);
+    const filled = laterCandles.some((candle) =>
+      bullishGap ? candle.low <= zone.low : candle.high >= zone.high,
+    );
+    if (!filled) return { ...zone, time: latest.time };
+  }
+  return null;
+}
+
+function orderBlock(candles, direction, endIndex) {
+  if (!direction) return null;
+  const firstIndex = Math.max(0, endIndex - 20);
+  for (let index = endIndex - 1; index >= firstIndex; index -= 1) {
+    const candle = candles[index];
+    const opposingCandle = direction === "BUY"
+      ? candle.close < candle.open
+      : candle.close > candle.open;
+    if (!opposingCandle) continue;
+    return {
+      low: direction === "BUY" ? candle.low : Math.min(candle.open, candle.close),
+      high: direction === "BUY" ? Math.max(candle.open, candle.close) : candle.high,
+      direction: direction === "BUY" ? "bullish" : "bearish",
+      time: candle.time,
+    };
+  }
+  return null;
+}
+
+function pivotZone(candles, pivot, type) {
+  if (!pivot) return null;
+  const candle = candles[pivot.index];
+  return type === "supply"
+    ? { low: Math.min(candle.open, candle.close), high: candle.high }
+    : { low: candle.low, high: Math.max(candle.open, candle.close) };
 }
 
 function waitResult(reasons) {
@@ -76,6 +129,81 @@ function waitResult(reasons) {
     target: null,
     rewardRisk: null,
     reasons,
+  };
+}
+
+export function analyzeMarketStructure(candles) {
+  if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
+  if (!candles.every(isCandle)) throw new TypeError("Candles must contain valid OHLC prices and timestamps.");
+  const empty = {
+    trend: "Insufficient data",
+    trendDirection: null,
+    breakout: "Not confirmed",
+    reversal: "Not confirmed",
+    liquidity: "No recent swing sweep",
+    liquidityEvent: null,
+    orderBlock: null,
+    fvg: null,
+    supply: null,
+    demand: null,
+  };
+  if (candles.length < 12) return empty;
+
+  const lastIndex = candles.length - 1;
+  const highPivots = pivots(candles, "high").filter((pivot) => lastIndex - pivot.index <= PIVOT_LOOKBACK);
+  const lowPivots = pivots(candles, "low").filter((pivot) => lastIndex - pivot.index <= PIVOT_LOOKBACK);
+  const latestHigh = latestBefore(highPivots, lastIndex);
+  const latestLow = latestBefore(lowPivots, lastIndex);
+  const previousHighs = highPivots.slice(0, -1);
+  const previousLows = lowPivots.slice(0, -1);
+  let trend = "Range / mixed";
+  let trendDirection = null;
+  if (previousHighs.length > 0 && previousLows.length > 0 && latestHigh && latestLow) {
+    const higherHigh = latestHigh.price > previousHighs[previousHighs.length - 1].price;
+    const higherLow = latestLow.price > previousLows[previousLows.length - 1].price;
+    const lowerHigh = latestHigh.price < previousHighs[previousHighs.length - 1].price;
+    const lowerLow = latestLow.price < previousLows[previousLows.length - 1].price;
+    if (higherHigh && higherLow) {
+      trend = "Bullish · HH / HL";
+      trendDirection = "BUY";
+    } else if (lowerHigh && lowerLow) {
+      trend = "Bearish · LH / LL";
+      trendDirection = "SELL";
+    }
+  }
+
+  const latest = candles[lastIndex];
+  const previous = candles[lastIndex - 1];
+  const bullishBreak = latestHigh && previous.close <= latestHigh.price && latest.close > latestHigh.price;
+  const bearishBreak = latestLow && previous.close >= latestLow.price && latest.close < latestLow.price;
+  const breakoutDirection = bullishBreak ? "BUY" : bearishBreak ? "SELL" : null;
+  const breakout = bullishBreak ? "Bullish structure break" : bearishBreak ? "Bearish structure break" : "Not confirmed";
+  const reversal = breakoutDirection && trendDirection && breakoutDirection !== trendDirection
+    ? `${breakoutDirection === "BUY" ? "Bullish" : "Bearish"} reversal · CHoCH`
+    : "Not confirmed";
+  const buySweep = detectSweep(candles, lowPivots, highPivots, "BUY");
+  const sellSweep = detectSweep(candles, lowPivots, highPivots, "SELL");
+  const liquiditySweep = !buySweep ? sellSweep : !sellSweep ? buySweep : buySweep.index > sellSweep.index ? buySweep : sellSweep;
+  const liquidity = !liquiditySweep
+    ? "No recent swing sweep"
+    : `${liquiditySweep === buySweep ? "Sell-side" : "Buy-side"} liquidity swept`;
+  return {
+    trend,
+    trendDirection,
+    breakout,
+    reversal,
+    liquidity,
+    liquidityEvent: liquiditySweep
+      ? {
+          time: liquiditySweep.candle.time,
+          price: liquiditySweep.swing.price,
+          label: liquiditySweep === buySweep ? "SSL swept" : "BSL swept",
+        }
+      : null,
+    orderBlock: orderBlock(candles, breakoutDirection, lastIndex),
+    fvg: latestFairValueGap(candles),
+    supply: pivotZone(candles, latestHigh, "supply"),
+    demand: pivotZone(candles, latestLow, "demand"),
   };
 }
 
