@@ -1,7 +1,8 @@
 const SWING_DEPTH = 2;
 const SWEEP_LOOKBACK = 8;
 const PIVOT_LOOKBACK = 48;
-const MIN_REWARD_RISK = 2;
+export const MIN_REWARD_RISK_OPTIONS = Object.freeze([1, 1.5, 2]);
+export const DEFAULT_MIN_REWARD_RISK = 2;
 
 function isCandle(value) {
   return value &&
@@ -132,6 +133,12 @@ function waitResult(reasons) {
   };
 }
 
+function validateMinimumRewardRisk(value) {
+  if (!MIN_REWARD_RISK_OPTIONS.includes(value)) {
+    throw new RangeError(`Minimum reward-to-risk must be one of ${MIN_REWARD_RISK_OPTIONS.map((ratio) => `1:${ratio}`).join(", ")}.`);
+  }
+}
+
 export function analyzeMarketStructure(candles) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
   if (!candles.every(isCandle)) throw new TypeError("Candles must contain valid OHLC prices and timestamps.");
@@ -207,9 +214,10 @@ export function analyzeMarketStructure(candles) {
   };
 }
 
-export function analyzeCandles(candles) {
+export function analyzeCandles(candles, minimumRewardRisk = DEFAULT_MIN_REWARD_RISK) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
   if (!candles.every(isCandle)) throw new TypeError("Candles must contain valid OHLC prices and timestamps.");
+  validateMinimumRewardRisk(minimumRewardRisk);
   if (candles.length < 12) {
     return waitResult(["At least 12 closed candles are needed to assess market structure."]);
   }
@@ -251,13 +259,13 @@ export function analyzeCandles(candles) {
   const liquidityTarget = opposingTargets.length > 0
     ? action === "BUY" ? Math.min(...opposingTargets) : Math.max(...opposingTargets)
     : null;
-  if (liquidityTarget !== null && Math.abs(liquidityTarget - entry) / risk < MIN_REWARD_RISK) {
-    return waitResult(["The nearest opposing liquidity is closer than the minimum 1:2 reward-to-risk; setup skipped."]);
+  if (liquidityTarget !== null && Math.abs(liquidityTarget - entry) / risk < minimumRewardRisk) {
+    return waitResult([`The nearest opposing liquidity is closer than the minimum 1:${minimumRewardRisk} reward-to-risk; setup skipped.`]);
   }
-  const target = liquidityTarget ?? (action === "BUY" ? entry + risk * MIN_REWARD_RISK : entry - risk * MIN_REWARD_RISK);
+  const target = liquidityTarget ?? (action === "BUY" ? entry + risk * minimumRewardRisk : entry - risk * minimumRewardRisk);
   const rewardRisk = Math.abs(target - entry) / risk;
-  if (!Number.isFinite(rewardRisk) || rewardRisk < MIN_REWARD_RISK) {
-    return waitResult(["The calculated target does not meet the minimum 1:2 reward-to-risk; setup skipped."]);
+  if (!Number.isFinite(rewardRisk) || rewardRisk < minimumRewardRisk) {
+    return waitResult([`The calculated target does not meet the minimum 1:${minimumRewardRisk} reward-to-risk; setup skipped.`]);
   }
   const fvg = hasFairValueGap(candles, action);
   const reasons = [
@@ -279,11 +287,12 @@ export function analyzeCandles(candles) {
   };
 }
 
-export function findSignalMarkers(candles) {
+export function findSignalMarkers(candles, minimumRewardRisk = DEFAULT_MIN_REWARD_RISK) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
+  validateMinimumRewardRisk(minimumRewardRisk);
   const markers = [];
   for (let end = 12; end <= candles.length; end += 1) {
-    const signal = analyzeCandles(candles.slice(0, end));
+    const signal = analyzeCandles(candles.slice(0, end), minimumRewardRisk);
     if (signal.action !== "WAIT") {
       const candle = candles[end - 1];
       markers.push({

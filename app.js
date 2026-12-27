@@ -1,4 +1,5 @@
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=chart-setup-20261227";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=assistant-v2-20261227";
+import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=assistant-v2-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -37,7 +38,19 @@ const elements = {
   dayLow: document.querySelector("#day-low"),
   dayTurnover: document.querySelector("#day-turnover"),
   workspaceDescription: document.querySelector("#workspace-description"),
+  minimumRewardRisk: document.querySelector("#minimum-reward-risk"),
   error: document.querySelector("#error-message"),
+};
+
+const assistantElements = {
+  alert: document.querySelector("#assistant-alert"),
+  form: document.querySelector("#assistant-form"),
+  input: document.querySelector("#assistant-input"),
+  messages: document.querySelector("#assistant-messages"),
+  newChat: document.querySelector("#assistant-new-chat"),
+  quickActions: document.querySelector(".assistant-quick-actions"),
+  storageNotice: document.querySelector("#assistant-storage-notice"),
+  threadList: document.querySelector("#assistant-thread-list"),
 };
 
 function createPane(id, initialTimeframe) {
@@ -89,6 +102,11 @@ let isLoading = false;
 let liveSocket = null;
 let liveRetry = null;
 let livePing = null;
+let minimumRewardRisk = DEFAULT_MIN_REWARD_RISK;
+let assistantThreads = [];
+let currentAssistantThreadId = "";
+let trackedTimeframes = new Map();
+const trackedSignalActions = new Map();
 
 function setStatus(message, isError = false) {
   elements.status.textContent = message;
@@ -214,6 +232,7 @@ function renderPane(pane) {
   pane.signalAction.textContent = result.action;
   pane.signalSummary.textContent = result.summary;
   pane.signalNote.hidden = config.tier !== "entry";
+  pane.signalNote.textContent = `Signals use closed candles and require at least 1:${minimumRewardRisk} reward-to-risk. BUY/SELL markers and SL/TP lines appear only when a setup qualifies.`;
   pane.chartSetup.hidden = config.tier !== "entry" || candles.length === 0;
   if (!pane.chartSetup.hidden) {
     const setupAction = signal?.action ?? "WAIT";
@@ -501,9 +520,17 @@ function validCandle(candle) {
 }
 
 function updateFrame(frame) {
+  const previousSignal = frame.signal;
   frame.analysis = analyzeMarketStructure(frame.candles);
-  frame.signal = frame.config.tier === "entry" ? analyzeCandles(frame.candles) : null;
-  frame.signalMarkers = frame.config.tier === "entry" ? findSignalMarkers(frame.candles) : [];
+  frame.signal = frame.config.tier === "entry"
+    ? analyzeCandles(frame.candles, minimumRewardRisk)
+    : null;
+  frame.signalMarkers = frame.config.tier === "entry"
+    ? findSignalMarkers(frame.candles, minimumRewardRisk)
+    : [];
+  if (frame.config.tier === "entry") {
+    notifyTrackedSignalChange(frame, previousSignal, frame.signal);
+  }
   for (const pane of panes) {
     if (pane.timeframe === frame.config.key) renderPane(pane);
   }
@@ -674,12 +701,9 @@ async function refresh() {
       if (frame.liveCandle && frame.liveCandle.time <= frame.candles[frame.candles.length - 1].time) {
         frame.liveCandle = null;
       }
-      frame.analysis = analyzeMarketStructure(frame.candles);
-      frame.signal = timeframe.tier === "entry" ? analyzeCandles(frame.candles) : null;
-      frame.signalMarkers = timeframe.tier === "entry" ? findSignalMarkers(frame.candles) : [];
+      updateFrame(frame);
     });
 
-    for (const pane of panes) renderPane(pane);
     const oneMinute = frames.get("1m").candles;
     renderMarketStats(ticker, oneMinute[oneMinute.length - 1], oneMinute[oneMinute.length - 2].close);
     elements.snapshotTime.textContent = `UPDATED ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
@@ -728,6 +752,313 @@ function setPaneTimeframe(pane, key) {
   updateCandleCountdowns();
 }
 
+function formatRewardRisk(value) {
+  return `1:${numberFormat.format(value)}`;
+}
+
+function setMinimumRewardRisk(value) {
+  const nextValue = Number(value);
+  if (!MIN_REWARD_RISK_OPTIONS.includes(nextValue)) {
+    throw new RangeError(`Minimum reward-to-risk must be one of ${MIN_REWARD_RISK_OPTIONS.map(formatRewardRisk).join(", ")}.`);
+  }
+
+  minimumRewardRisk = nextValue;
+  elements.minimumRewardRisk.value = String(nextValue);
+  for (const frame of frames.values()) {
+    if (frame.config.tier === "entry" && frame.candles.length > 0) updateFrame(frame);
+  }
+  persistAssistantState();
+}
+
+const ASSISTANT_STORAGE_KEY = "flowstate-assistant-history-v1";
+const ASSISTANT_WELCOME = [
+  "I read the live Bybit candles and the dashboard's ICT × SMC analysis. I don't place orders or use an external AI service.",
+  "Try: analyze 5m · switch right to 15m · set ratio 1:1.5 · track 1m · stop tracking",
+].join("\n");
+
+function createAssistantThread() {
+  return {
+    id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    title: "New chart chat",
+    updatedAt: Date.now(),
+    unread: false,
+    messages: [{ role: "assistant", kind: "message", text: ASSISTANT_WELCOME, createdAt: Date.now() }],
+  };
+}
+
+function activeAssistantThread() {
+  return assistantThreads.find((thread) => thread.id === currentAssistantThreadId) || null;
+}
+
+function setAssistantStorageWarning(message) {
+  assistantElements.storageNotice.textContent = message;
+  assistantElements.storageNotice.hidden = !message;
+}
+
+function persistAssistantState() {
+  try {
+    sessionStorage.setItem(ASSISTANT_STORAGE_KEY, JSON.stringify({
+      threads: assistantThreads,
+      currentThreadId: currentAssistantThreadId,
+      trackedTimeframes: Array.from(trackedTimeframes.entries()),
+      minimumRewardRisk,
+    }));
+    setAssistantStorageWarning("");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "browser storage is unavailable";
+    setAssistantStorageWarning(`Chat history could not be saved for this browser session: ${reason}`);
+  }
+}
+
+function renderAssistantThreads() {
+  assistantElements.threadList.replaceChildren();
+  const sortedThreads = [...assistantThreads].sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const thread of sortedThreads) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = thread.title;
+    button.title = thread.title;
+    button.classList.toggle("active", thread.id === currentAssistantThreadId);
+    button.classList.toggle("unread", Boolean(thread.unread));
+    button.setAttribute("aria-pressed", String(thread.id === currentAssistantThreadId));
+    button.addEventListener("click", () => {
+      currentAssistantThreadId = thread.id;
+      thread.unread = false;
+      renderAssistantThreads();
+      renderAssistantMessages();
+      persistAssistantState();
+    });
+    assistantElements.threadList.append(button);
+  }
+}
+
+function renderAssistantMessages() {
+  const thread = activeAssistantThread();
+  assistantElements.messages.replaceChildren();
+  if (!thread) return;
+
+  for (const message of thread.messages) {
+    const article = document.createElement("article");
+    article.className = `assistant-message ${message.role}${message.kind === "alert" ? " alert" : ""}`;
+    const label = document.createElement("span");
+    label.className = "assistant-message-role";
+    label.textContent = message.kind === "alert" ? "Setup alert" : message.role === "user" ? "You" : "Assistant";
+    const content = document.createElement("p");
+    content.className = "assistant-message-content";
+    content.textContent = message.text;
+    const time = document.createElement("time");
+    time.className = "assistant-message-time";
+    time.dateTime = new Date(message.createdAt).toISOString();
+    time.textContent = new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    article.append(label, content, time);
+    assistantElements.messages.append(article);
+  }
+  assistantElements.messages.scrollTop = assistantElements.messages.scrollHeight;
+}
+
+function appendAssistantMessage(text, role = "assistant", kind = "message", threadId = currentAssistantThreadId) {
+  const thread = assistantThreads.find((item) => item.id === threadId);
+  if (!thread) throw new Error("The selected chart chat is no longer available.");
+  const message = { role, kind, text, createdAt: Date.now() };
+  thread.messages.push(message);
+  thread.updatedAt = message.createdAt;
+  if (role === "user" && thread.title === "New chart chat") {
+    thread.title = text.length > 28 ? `${text.slice(0, 27)}…` : text;
+  }
+  if (kind === "alert" && thread.id !== currentAssistantThreadId) thread.unread = true;
+  if (thread.id === currentAssistantThreadId) renderAssistantMessages();
+  renderAssistantThreads();
+  persistAssistantState();
+}
+
+function initializeAssistant() {
+  try {
+    const stored = sessionStorage.getItem(ASSISTANT_STORAGE_KEY);
+    if (stored) {
+      const state = JSON.parse(stored);
+      const validThreads = Array.isArray(state.threads) &&
+        state.threads.every((thread) =>
+          thread &&
+          typeof thread.id === "string" &&
+          typeof thread.title === "string" &&
+          Array.isArray(thread.messages) &&
+          thread.messages.every((message) =>
+            message &&
+            (message.role === "assistant" || message.role === "user") &&
+            (message.kind === "message" || message.kind === "alert") &&
+            typeof message.text === "string" &&
+            Number.isFinite(message.createdAt),
+          ),
+        );
+      const validTracking = Array.isArray(state.trackedTimeframes) &&
+        state.trackedTimeframes.every((entry) =>
+          Array.isArray(entry) &&
+          entry.length === 2 &&
+          TIMEFRAMES.some((timeframe) => timeframe.key === entry[0] && timeframe.tier === "entry") &&
+          typeof entry[1] === "string",
+        );
+      const validMinimumRewardRisk = state.minimumRewardRisk === undefined ||
+        MIN_REWARD_RISK_OPTIONS.includes(state.minimumRewardRisk);
+      if (!validThreads || !validTracking || !validMinimumRewardRisk) {
+        throw new Error("Saved chart assistant settings have an invalid format.");
+      }
+
+      assistantThreads = state.threads;
+      minimumRewardRisk = state.minimumRewardRisk ?? DEFAULT_MIN_REWARD_RISK;
+      elements.minimumRewardRisk.value = String(minimumRewardRisk);
+      const ids = new Set(assistantThreads.map((thread) => thread.id));
+      currentAssistantThreadId = ids.has(state.currentThreadId)
+        ? state.currentThreadId
+        : assistantThreads[0]?.id || "";
+      trackedTimeframes = new Map(state.trackedTimeframes.filter(([, threadId]) => ids.has(threadId)));
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "an unexpected storage error occurred";
+    setAssistantStorageWarning(`Previous chart chats could not be restored: ${reason}`);
+    assistantThreads = [];
+    currentAssistantThreadId = "";
+    trackedTimeframes.clear();
+  }
+
+  if (assistantThreads.length === 0) {
+    const thread = createAssistantThread();
+    assistantThreads.push(thread);
+    currentAssistantThreadId = thread.id;
+  }
+  renderAssistantThreads();
+  renderAssistantMessages();
+}
+
+function startNewAssistantChat() {
+  const thread = createAssistantThread();
+  assistantThreads.push(thread);
+  currentAssistantThreadId = thread.id;
+  assistantElements.alert.hidden = true;
+  renderAssistantThreads();
+  renderAssistantMessages();
+  persistAssistantState();
+}
+
+function signalAction(signal) {
+  return signal?.action === "BUY" || signal?.action === "SELL" ? signal.action : "WAIT";
+}
+
+function notifyTrackedSignalChange(frame, previousSignal, nextSignal) {
+  const threadId = trackedTimeframes.get(frame.config.key);
+  if (!threadId) return;
+
+  const nextAction = signalAction(nextSignal);
+  const previousAction = trackedSignalActions.get(frame.config.key) || signalAction(previousSignal);
+  trackedSignalActions.set(frame.config.key, nextAction);
+  if (nextAction === previousAction) return;
+
+  let text;
+  if (nextAction === "WAIT") {
+    const reason = nextSignal?.reasons?.[0] || "The latest closed candle no longer confirms the setup.";
+    text = `${frame.config.key} ${previousAction} setup is no longer valid. ${reason}`;
+  } else {
+    text = `${frame.config.key} ${nextAction} setup confirmed on a closed candle. Entry ${formatPrice(nextSignal.entry)} · SL ${formatPrice(nextSignal.stop)} · TP ${formatPrice(nextSignal.target)} · R:R ${formatRewardRisk(nextSignal.rewardRisk)}.`;
+  }
+  assistantElements.alert.textContent = text;
+  assistantElements.alert.hidden = false;
+  appendAssistantMessage(text, "assistant", "alert", threadId);
+}
+
+function showAssistantHelp() {
+  return [
+    "I can analyze live Bybit BTCUSDT chart data and run these commands:",
+    "• analyze [1m|5m|15m|1H|4H|1D]",
+    "• switch [left|right] to [timeframe]",
+    "• set ratio 1:1, 1:1.5, or 1:2",
+    "• track 1m / track 5m · stop tracking [timeframe]",
+    "Tracking alerts appear in this chat while the page is open. A reward-to-risk filter is not a win-rate estimate.",
+  ].join("\n");
+}
+
+function assistantCommandReply(command) {
+  if (command.type === "help") return showAssistantHelp();
+  if (command.type === "unknown") {
+    return "I didn't recognize that command. Try “analyze 5m”, “switch left to 1m”, “set ratio 1:1.5”, or “track 5m”.";
+  }
+  if (command.type === "unsupported-risk-reward") {
+    return `Available minimum ratios are ${MIN_REWARD_RISK_OPTIONS.map(formatRewardRisk).join(", ")}. Choose one in the workspace selector.`;
+  }
+  if (command.type === "analyze") {
+    const timeframe = command.timeframe || panes[0].timeframe;
+    return describeAnalysis(frames.get(timeframe), minimumRewardRisk, formatPrice);
+  }
+  if (command.type === "set-timeframe") {
+    const pane = panes[command.side === "right" ? 1 : 0];
+    setPaneTimeframe(pane, command.timeframe);
+    return `${command.side === "right" ? "Right" : "Left"} chart switched to ${command.timeframe}.`;
+  }
+  if (command.type === "set-risk-reward") {
+    setMinimumRewardRisk(command.value);
+    return `Minimum reward-to-risk filter set to ${formatRewardRisk(command.value)} on both entry charts. Lower thresholds can allow less potential reward per unit of risk; they do not predict win probability.`;
+  }
+  if (command.type === "track") {
+    const frame = frames.get(command.timeframe);
+    if (frame.config.tier !== "entry") {
+      return "Setup alerts are available for 1m and 5m entry charts. Use “analyze 4H” or “analyze 1H” for context.";
+    }
+    trackedTimeframes.set(command.timeframe, currentAssistantThreadId);
+    trackedSignalActions.set(command.timeframe, signalAction(frame.signal));
+    persistAssistantState();
+    return `Tracking ${command.timeframe} in this chat. I’ll alert here when a closed candle confirms or invalidates a setup at minimum R:R ${formatRewardRisk(minimumRewardRisk)}. Current state: ${signalAction(frame.signal)}.`;
+  }
+  if (command.type === "stop-tracking") {
+    const removed = command.timeframe
+      ? trackedTimeframes.delete(command.timeframe)
+      : trackedTimeframes.size > 0;
+    if (!command.timeframe) {
+      trackedTimeframes.clear();
+      trackedSignalActions.clear();
+    } else {
+      trackedSignalActions.delete(command.timeframe);
+    }
+    persistAssistantState();
+    return removed
+      ? command.timeframe ? `Stopped tracking ${command.timeframe}.` : "Stopped tracking all entry timeframes."
+      : "No matching timeframe was being tracked.";
+  }
+  return "I couldn't complete that command.";
+}
+
+function submitAssistantCommand(input) {
+  const text = input.trim();
+  if (!text) return;
+  const command = parseAssistantCommand(text);
+  if (command.type === "new-chat") {
+    startNewAssistantChat();
+    assistantElements.input.value = "";
+    return;
+  }
+  appendAssistantMessage(text, "user");
+  appendAssistantMessage(assistantCommandReply(command));
+  assistantElements.input.value = "";
+  assistantElements.input.focus();
+}
+
+assistantElements.form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitAssistantCommand(assistantElements.input.value);
+});
+
+assistantElements.newChat.addEventListener("click", startNewAssistantChat);
+
+assistantElements.quickActions.addEventListener("click", (event) => {
+  const button = event.target instanceof Element
+    ? event.target.closest("[data-assistant-command]")
+    : null;
+  if (button) submitAssistantCommand(button.dataset.assistantCommand);
+});
+
+elements.minimumRewardRisk.addEventListener("change", () => {
+  setMinimumRewardRisk(elements.minimumRewardRisk.value);
+  assistantElements.alert.textContent = `Entry charts now require at least ${formatRewardRisk(minimumRewardRisk)} reward-to-risk.`;
+  assistantElements.alert.hidden = false;
+});
+
 panes.forEach((pane) => {
   pane.selector.addEventListener("change", () => setPaneTimeframe(pane, pane.selector.value));
 });
@@ -741,6 +1072,7 @@ presetButtons.forEach((button) => {
 
 elements.refreshButton.addEventListener("click", refresh);
 window.addEventListener("resize", () => panes.forEach((pane) => renderPane(pane)));
+initializeAssistant();
 updatePresetSelection();
 updateCandleCountdowns();
 window.setInterval(updateCandleCountdowns, 1000);

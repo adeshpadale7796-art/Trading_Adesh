@@ -7,8 +7,8 @@
     <meta name="description" content="Live Bybit BTCUSDT charts with selectable timeframes and educational ICT and SMC market-structure analysis.">
     <title>Flowstate — BTC market structure</title>
     <link rel="preconnect" href="https://api.bybit.com">
-    <link rel="stylesheet" href="./styles.css?v=chart-setup-20261227">
-    <script type="module" src="./app.js?v=chart-setup-20261227"></script>
+    <link rel="stylesheet" href="./styles.css?v=assistant-v2-20261227">
+    <script type="module" src="./app.js?v=assistant-v2-20261227"></script>
   </head>
   <body>
     <header class="topbar">
@@ -61,16 +61,26 @@
       </section>
 
       <section class="workspace-panel" aria-label="Chart workspace presets">
-        <div class="workspace-presets" role="group" aria-label="Multi-timeframe workspace">
-          <button class="preset-button" type="button" data-left="1D" data-right="4H">
-            <strong>Context</strong><span>1D · 4H</span>
-          </button>
-          <button class="preset-button" type="button" data-left="1H" data-right="15m">
-            <strong>Structure</strong><span>1H · 15m</span>
-          </button>
-          <button class="preset-button active" type="button" data-left="5m" data-right="1m">
-            <strong>Entry</strong><span>5m · 1m</span>
-          </button>
+        <div class="workspace-controls">
+          <div class="workspace-presets" role="group" aria-label="Multi-timeframe workspace">
+            <button class="preset-button" type="button" data-left="1D" data-right="4H">
+              <strong>Context</strong><span>1D · 4H</span>
+            </button>
+            <button class="preset-button" type="button" data-left="1H" data-right="15m">
+              <strong>Structure</strong><span>1H · 15m</span>
+            </button>
+            <button class="preset-button active" type="button" data-left="5m" data-right="1m">
+              <strong>Entry</strong><span>5m · 1m</span>
+            </button>
+          </div>
+          <label class="risk-control" for="minimum-reward-risk">
+            <span>MIN R:R</span>
+            <select class="timeframe-select" id="minimum-reward-risk" aria-label="Minimum risk-to-reward ratio">
+              <option value="1">1:1</option>
+              <option value="1.5">1:1.5</option>
+              <option value="2" selected>1:2</option>
+            </select>
+          </label>
         </div>
         <p id="workspace-description" class="workspace-description">BUY/SELL setups with entry, stop-loss (SL), and target (TP) shown on both charts.</p>
       </section>
@@ -182,6 +192,40 @@
           </section>
         </section>
       </div>
+
+      <section class="panel assistant-panel" aria-labelledby="assistant-title">
+        <header class="assistant-header">
+          <div>
+            <div class="panel-kicker">FLOWSTATE · LIVE CHART DATA</div>
+            <h2 id="assistant-title">Chart assistant</h2>
+            <p class="assistant-subtitle">Built-in ICT × SMC analysis, commands, and setup tracking. No AI key or account required.</p>
+          </div>
+          <button class="assistant-new-chat" id="assistant-new-chat" type="button">+ New chat</button>
+        </header>
+        <p id="assistant-alert" class="assistant-alert" role="status" aria-live="polite" hidden></p>
+        <div class="assistant-layout">
+          <aside class="assistant-history" aria-label="Previous chart chats">
+            <h3>Chat history</h3>
+            <div class="assistant-thread-list" id="assistant-thread-list"></div>
+          </aside>
+          <div class="assistant-main">
+            <div class="assistant-messages" id="assistant-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+            <div class="assistant-quick-actions" aria-label="Assistant commands">
+              <button type="button" data-assistant-command="analyze 5m">Analyze 5m</button>
+              <button type="button" data-assistant-command="analyze 1m">Analyze 1m</button>
+              <button type="button" data-assistant-command="track 5m">Track 5m</button>
+              <button type="button" data-assistant-command="set ratio 1:1.5">Set 1:1.5</button>
+            </div>
+            <form class="assistant-form" id="assistant-form">
+              <label class="visually-hidden" for="assistant-input">Ask the chart assistant or enter a command</label>
+              <input id="assistant-input" name="command" type="text" maxlength="240" autocomplete="off" placeholder="Try: analyze 5m, switch right to 15m, track 1m">
+              <button type="submit">Send</button>
+            </form>
+          </div>
+        </div>
+        <p id="assistant-storage-notice" class="assistant-storage-notice" role="status" hidden></p>
+        <p class="assistant-help">Commands: <code>analyze 5m</code> · <code>switch left to 15m</code> · <code>set ratio 1:1.5</code> · <code>track 1m</code> · <code>stop tracking</code>. Tracking alerts appear here while this page is open. Chats stay in this browser tab session.</p>
+      </section>
 
       <section class="panel concepts-panel" aria-labelledby="concepts-title">
         <div class="concepts-intro">

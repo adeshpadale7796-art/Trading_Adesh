@@ -35,6 +35,16 @@ function makeBullishStructure() {
   return candles;
 }
 
+function makeBullishSignal() {
+  const candles = makeCandles(35);
+  candles[20] = { ...candles[20], low: 95, close: 99, open: 100, high: 101 };
+  candles[25] = { ...candles[25], high: 105, close: 100, open: 100 };
+  candles[30] = { ...candles[30], low: 94, close: 98, open: 100, high: 101 };
+  candles[33] = { ...candles[33], close: 100, open: 99, high: 101, low: 98 };
+  candles[34] = { ...candles[34], close: 106, open: 100, high: 107, low: 99 };
+  return candles;
+}
+
 test("waits when there are not enough closed candles", () => {
   assert.equal(analyzeCandles(makeCandles(11)).action, "WAIT");
 });
@@ -73,12 +83,7 @@ test("finds the latest unfilled fair-value gap", () => {
 });
 
 test("flags a bullish liquidity sweep followed by a confirmed structure break", () => {
-  const candles = makeCandles(35);
-  candles[20] = { ...candles[20], low: 95, close: 99, open: 100, high: 101 };
-  candles[25] = { ...candles[25], high: 105, close: 100, open: 100 };
-  candles[30] = { ...candles[30], low: 94, close: 98, open: 100, high: 101 };
-  candles[33] = { ...candles[33], close: 100, open: 99, high: 101, low: 98 };
-  candles[34] = { ...candles[34], close: 106, open: 100, high: 107, low: 99 };
+  const candles = makeBullishSignal();
 
   const signal = analyzeCandles(candles);
 
@@ -137,6 +142,24 @@ test("skips a setup when the nearest opposing liquidity is below 1:2 reward-to-r
 
   assert.equal(signal.action, "WAIT");
   assert.match(signal.reasons[0], /closer than the minimum 1:2/);
+});
+
+test("supports the selectable 1:1, 1:1.5, and 1:2 minimum reward-to-risk thresholds", () => {
+  const candles = makeBullishSignal();
+
+  for (const minimumRewardRisk of [1, 1.5, 2]) {
+    const signal = analyzeCandles(candles, minimumRewardRisk);
+
+    assert.equal(signal.action, "BUY");
+    assert.equal(signal.rewardRisk, minimumRewardRisk);
+    assert.equal(
+      findSignalMarkers(candles, minimumRewardRisk).at(-1).rewardRisk,
+      minimumRewardRisk,
+    );
+  }
+
+  assert.throws(() => analyzeCandles(candles, 1.25), RangeError);
+  assert.throws(() => findSignalMarkers([], 1.25), RangeError);
 });
 
 test("rejects malformed candles and formats displayed prices", () => {
