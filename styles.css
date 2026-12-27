@@ -79,6 +79,41 @@ h1 { margin-top: 8px; font-size: clamp(30px, 4vw, 39px); line-height: 1.14; lett
 .stat-change.up { color: var(--green); }
 .stat-change.down { color: var(--red); }
 
+.view-switch { margin-top: 16px; padding: 4px; border: 1px solid var(--border); border-radius: 7px; background: #101722; display: flex; gap: 5px; }
+.view-switch-button { min-width: 210px; padding: 8px 12px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #8998a3; cursor: pointer; text-align: left; }
+.view-switch-button strong, .view-switch-button span { display: block; }
+.view-switch-button strong { color: #aebac2; font-size: 11px; font-weight: 500; }
+.view-switch-button span { margin-top: 2px; color: #71818d; font: 9px var(--mono); }
+.view-switch-button:hover { background: #151f29; }
+.view-switch-button.active { border-color: #37514c; background: #15221f; }
+.view-switch-button.active strong { color: var(--green); }
+.view-switch-button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.dashboard-view[hidden] { display: none; }
+.strict-dashboard { padding-top: 14px; }
+.strict-intro { margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+.strict-intro h2 { margin-top: 4px; font-size: 20px; font-weight: 500; letter-spacing: -.35px; }
+.strict-intro p { max-width: 680px; margin-top: 5px; color: #8a99a6; font-size: 11px; }
+.strict-rule { flex: 0 0 auto; padding: 7px 9px; border: 1px solid #33434b; border-radius: 4px; color: #9ab5a8; font: 9px var(--mono); }
+.strict-overview { padding: 15px; }
+.strict-overview .signal-card { min-height: 78px; }
+.strict-entry-levels { max-width: 620px; }
+.strict-disclaimer { margin-top: 10px; color: #7d8b95; font-size: 9px; line-height: 1.5; }
+.strict-chart-grid { margin-top: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 12px; }
+.strict-timeframe-card { min-width: 0; padding: 13px; }
+.strict-timeframe-card .panel-header { align-items: center; }
+.strict-timeframe-card .panel-header h2 { font-size: 14px; }
+.strict-timeframe-card .chart-wrap { height: 250px; margin-top: 8px; }
+.strict-timeframe-card .chart-setup { max-width: calc(100% - 84px); font-size: 9px; }
+.strict-frame-direction { padding: 4px 6px; border: 1px solid #51483a; border-radius: 4px; color: #d4c192; font: 8px var(--mono); white-space: nowrap; }
+.strict-frame-direction.buy { border-color: #286a51; color: var(--green); }
+.strict-frame-direction.sell { border-color: #71434a; color: var(--red); }
+.strict-condition-list { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.strict-condition-list li { min-width: 0; display: flex; align-items: center; gap: 8px; color: #98a6af; font-size: 10px; }
+.condition-indicator { min-width: 36px; padding: 2px 4px; border: 1px solid #51483a; border-radius: 3px; color: #d4c192; font: 8px var(--mono); text-align: center; }
+.strict-condition-list li.complete { color: #d1dce2; }
+.strict-condition-list li.complete .condition-indicator { border-color: #286a51; color: var(--green); }
+.strict-frame-summary { min-height: 34px; margin-top: 9px; color: #7d8b95; font-size: 9px; line-height: 1.45; }
+
 .workspace-panel { margin-top: 16px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 7px; background: #101722; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .workspace-controls { display: flex; align-items: center; gap: 12px; }
 .workspace-presets { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -211,6 +246,7 @@ h1 { margin-top: 8px; font-size: clamp(30px, 4vw, 39px); line-height: 1.14; lett
   .workspace-description { max-width: 230px; }
   .concepts-panel { grid-template-columns: 1.2fr 1fr 1fr; gap: 17px; }
   .concepts-intro { grid-column: 1 / -1; }
+  .strict-chart-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 650px) {
   .topbar { height: 52px; padding: 0 4%; }
@@ -231,7 +267,13 @@ h1 { margin-top: 8px; font-size: clamp(30px, 4vw, 39px); line-height: 1.14; lett
   .workspace-presets { gap: 3px; }
   .preset-button { min-width: 86px; padding-right: 6px; padding-left: 6px; }
   .workspace-description { max-width: none; text-align: left; }
+  .view-switch { gap: 3px; }
+  .view-switch-button { min-width: 0; flex: 1; padding: 7px; }
+  .view-switch-button span { font-size: 8px; }
   .chart-workspace { grid-template-columns: 1fr; }
+  .strict-intro { align-items: flex-start; flex-direction: column; gap: 9px; }
+  .strict-rule { align-self: flex-start; }
+  .strict-timeframe-card { padding: 12px; }
   .chart-wrap { height: 260px; }
   .chart-message { top: 164px; left: 14px; }
   .assistant-panel { padding: 14px; }

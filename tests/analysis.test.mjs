@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, findSignalMarkers, formatPrice, selectActiveConceptMarker } from "../analysis.js";
+import { analyzeCandles, analyzeMarketStructure, analyzeStrictSetup, findConceptMarkers, findNearestLiquidityTarget, findSignalMarkers, formatPrice, selectActiveConceptMarker } from "../analysis.js";
 
 function makeCandles(count) {
   return Array.from({ length: count }, (_, index) => {
@@ -42,6 +42,27 @@ function makeBullishSignal() {
   candles[30] = { ...candles[30], low: 94, close: 98, open: 100, high: 101 };
   candles[33] = { ...candles[33], close: 100, open: 99, high: 101, low: 98 };
   candles[34] = { ...candles[34], close: 106, open: 100, high: 107, low: 99 };
+  return candles;
+}
+
+function makeStrictBullishSetup() {
+  const candles = Array.from({ length: 24 }, (_, index) => ({
+    time: index * 60_000,
+    open: 115,
+    high: 116,
+    low: 114,
+    close: 115,
+    volume: 1,
+  }));
+  candles[4] = { ...candles[4], high: 170 };
+  candles[8] = { ...candles[8], open: 112, high: 113, low: 110, close: 112 };
+  candles[12] = { ...candles[12], open: 112, high: 113, low: 109, close: 111 };
+  candles[16] = { ...candles[16], high: 120 };
+  candles[19] = { ...candles[19], open: 116, high: 123, low: 115, close: 122 };
+  candles[20] = { ...candles[20], open: 122, high: 123, low: 119, close: 121 };
+  candles[21] = { ...candles[21], open: 121, high: 122, low: 120, close: 121 };
+  candles[22] = { ...candles[22], open: 121, high: 123, low: 121, close: 122 };
+  candles[23] = { ...candles[23], open: 125, high: 127, low: 124, close: 126 };
   return candles;
 }
 
@@ -172,6 +193,91 @@ test("flags a bearish liquidity sweep followed by a confirmed structure break", 
     target: signal.target,
     rewardRisk: signal.rewardRisk,
   });
+});
+
+test("confirms a strict setup only after sweep, BOS, retest, and fresh FVG", () => {
+  const signal = analyzeStrictSetup(makeStrictBullishSetup());
+
+  assert.equal(signal.action, "BUY");
+  assert.deepEqual(signal.checks, {
+    liquiditySweep: true,
+    bos: true,
+    retest: true,
+    fvg: true,
+  });
+  assert.ok(signal.entry > signal.stop);
+  assert.ok(signal.target > signal.entry);
+  assert.ok(signal.rewardRisk >= 2);
+  assert.equal(signal.time, 23 * 60_000);
+});
+
+test("confirms bearish strict setups with the same four ordered conditions", () => {
+  const candles = makeStrictBullishSetup().map((candle) => ({
+    ...candle,
+    open: 300 - candle.open,
+    high: 300 - candle.low,
+    low: 300 - candle.high,
+    close: 300 - candle.close,
+  }));
+  const signal = analyzeStrictSetup(candles);
+
+  assert.equal(signal.action, "SELL");
+  assert.ok(signal.entry < signal.stop);
+  assert.ok(signal.target < signal.entry);
+  assert.ok(signal.rewardRisk >= 2);
+  assert.ok(Object.values(signal.checks).every(Boolean));
+});
+
+test("keeps a strict setup at WAIT when its target misses the selected ratio", () => {
+  const candles = makeStrictBullishSetup();
+  candles[4] = { ...candles[4], high: 135 };
+  const signal = analyzeStrictSetup(candles);
+
+  assert.equal(signal.action, "WAIT");
+  assert.equal(signal.direction, "BUY");
+  assert.ok(Object.values(signal.checks).every(Boolean));
+  assert.match(signal.summary, /below the minimum 1:2/);
+});
+
+test("expires strict setups three closed candles after FVG confirmation", () => {
+  const candles = makeStrictBullishSetup();
+  for (let index = 24; index <= 27; index += 1) {
+    candles.push({
+      time: index * 60_000,
+      open: 128,
+      high: 133,
+      low: 123,
+      close: 129,
+      volume: 1,
+    });
+  }
+
+  const signal = analyzeStrictSetup(candles);
+
+  assert.equal(signal.action, "WAIT");
+  assert.ok(Object.values(signal.checks).every(Boolean));
+  assert.match(signal.summary, /expired after three closed candles/);
+});
+
+test("does not confirm a strict setup when any required condition is missing", () => {
+  const noRetest = makeStrictBullishSetup();
+  noRetest[20] = { ...noRetest[20], low: 121 };
+  noRetest[21] = { ...noRetest[21], low: 121 };
+  const retestResult = analyzeStrictSetup(noRetest);
+  assert.equal(retestResult.action, "WAIT");
+  assert.equal(retestResult.checks.liquiditySweep, true);
+  assert.equal(retestResult.checks.bos, true);
+  assert.equal(retestResult.checks.retest, false);
+  assert.equal(retestResult.checks.fvg, false);
+
+  const noFvg = makeStrictBullishSetup();
+  noFvg[21] = { ...noFvg[21], high: 124 };
+  const fvgResult = analyzeStrictSetup(noFvg);
+  assert.equal(fvgResult.action, "WAIT");
+  assert.equal(fvgResult.checks.liquiditySweep, true);
+  assert.equal(fvgResult.checks.bos, true);
+  assert.equal(fvgResult.checks.retest, true);
+  assert.equal(fvgResult.checks.fvg, false);
 });
 
 test("skips a setup when the nearest opposing liquidity is below 1:2 reward-to-risk", () => {

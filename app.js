@@ -1,5 +1,5 @@
-import { analyzeCandles, analyzeMarketStructure, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=mtf-clean-signals-v4-20261227";
-import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=mtf-clean-signals-v4-20261227";
+import { analyzeCandles, analyzeMarketStructure, analyzeStrictSetup, findConceptMarkers, findNearestLiquidityTarget, formatPrice, selectActiveConceptMarker, DEFAULT_MIN_REWARD_RISK, MIN_REWARD_RISK_OPTIONS } from "./analysis.js?v=strict-mtf-v3-20261227";
+import { describeAnalysis, parseAssistantCommand } from "./assistant.js?v=strict-mtf-v3-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -115,6 +115,28 @@ const panes = [
   createPane("left", "5m"),
   createPane("right", "1m"),
 ];
+
+const strictTimeframes = ["15m", "5m", "1m"];
+const strictPanes = strictTimeframes.map((timeframe) => ({
+  timeframe,
+  canvas: document.querySelector(`#strict-chart-${timeframe}`),
+  countdown: document.querySelector(`#strict-countdown-${timeframe}`),
+}));
+const strictResults = new Map();
+const strictOverviewElements = {
+  card: document.querySelector("#strict-signal-card"),
+  label: document.querySelector("#strict-signal-label"),
+  action: document.querySelector("#strict-signal-action"),
+  summary: document.querySelector("#strict-signal-summary"),
+  ratio: document.querySelector("#strict-minimum-ratio"),
+  levels: document.querySelector("#strict-entry-levels"),
+  entry: document.querySelector("#strict-entry"),
+  stop: document.querySelector("#strict-stop"),
+  target: document.querySelector("#strict-target"),
+  rewardRisk: document.querySelector("#strict-reward-risk"),
+};
+const viewButtons = Array.from(document.querySelectorAll(".view-switch-button"));
+const dashboardViews = Array.from(document.querySelectorAll(".dashboard-view"));
 
 let isLoading = false;
 let liveSocket = null;
@@ -395,6 +417,98 @@ function renderPane(pane) {
   drawChart(pane, frame);
 }
 
+function renderStrictDisplay() {
+  strictOverviewElements.ratio.textContent = `MIN R:R · ${formatRewardRisk(minimumRewardRisk)}`;
+  for (const timeframe of strictTimeframes) {
+    const frame = frames.get(timeframe);
+    const result = frame.candles.length
+      ? analyzeStrictSetup(frame.candles, minimumRewardRisk)
+      : {
+          action: "WAIT",
+          direction: null,
+          summary: `Waiting for Bybit ${timeframe} candles.`,
+          checks: { liquiditySweep: false, bos: false, retest: false, fvg: false },
+        };
+    strictResults.set(timeframe, result);
+
+    const card = document.querySelector(`[data-strict-timeframe="${timeframe}"]`);
+    const checkCount = Object.values(result.checks).filter(Boolean).length;
+    const direction = result.action === "WAIT" ? result.direction : result.action;
+    const directionElement = card.querySelector(`#strict-direction-${timeframe}`);
+    directionElement.textContent = result.action === "WAIT"
+      ? direction ? `${direction} · WAIT` : "WAIT"
+      : `${result.action} · READY`;
+    directionElement.className = `strict-frame-direction ${direction ? direction.toLowerCase() : "wait"}`;
+
+    const setupBadge = card.querySelector(`#strict-setup-${timeframe}`);
+    setupBadge.hidden = frame.candles.length === 0;
+    setupBadge.className = `chart-setup ${result.action === "WAIT" ? "wait" : result.action.toLowerCase()}`;
+    setupBadge.textContent = result.action === "WAIT"
+      ? `WAIT · ${checkCount}/4 CONDITIONS`
+      : `${result.action} · ALL 4 CONFIRMED`;
+    setupBadge.title = result.summary;
+    setupBadge.setAttribute("aria-label", `${timeframe}: ${result.summary}`);
+
+    for (const item of card.querySelectorAll("[data-condition]")) {
+      const complete = Boolean(result.checks[item.dataset.condition]);
+      item.classList.toggle("complete", complete);
+      item.querySelector(".condition-indicator").textContent = complete ? "PASS" : "WAIT";
+    }
+    card.querySelector(`#strict-summary-${timeframe}`).textContent = result.summary;
+    drawStrictChart(strictPanes.find((pane) => pane.timeframe === timeframe), frame);
+  }
+
+  const results = strictTimeframes.map((timeframe) => strictResults.get(timeframe));
+  const totalChecks = results.reduce((count, result) =>
+    count + Object.values(result.checks).filter(Boolean).length, 0);
+  const direction = results[0].action;
+  const ready = (direction === "BUY" || direction === "SELL") &&
+    results.every((result) => result.action === direction);
+  const entryPlan = strictResults.get("1m");
+  strictOverviewElements.card.className = `signal-card ${ready ? direction.toLowerCase() : "wait"}`;
+  strictOverviewElements.label.textContent = `STRICT MTF SETUP · ${totalChecks}/12 CONDITIONS`;
+  strictOverviewElements.action.textContent = ready ? direction : "WAIT";
+  strictOverviewElements.summary.textContent = ready
+    ? `All 12 checks confirm ${direction}. Use the 1m FVG close as the entry reference; minimum risk-to-reward 1:${minimumRewardRisk}.`
+    : results.every((result) => result.checks && Object.values(result.checks).every(Boolean))
+      ? results.find((result) => result.action === "WAIT")?.summary ||
+        "All conditions are present, but the three timeframes do not agree on direction."
+      : `All four conditions must pass on 15m, 5m, and 1m in the same direction. ${totalChecks}/12 checks currently pass.`;
+  strictOverviewElements.levels.hidden = !ready;
+  strictOverviewElements.entry.textContent = ready ? formatPrice(entryPlan.entry) : "—";
+  strictOverviewElements.stop.textContent = ready ? formatPrice(entryPlan.stop) : "—";
+  strictOverviewElements.target.textContent = ready ? formatPrice(entryPlan.target) : "—";
+  strictOverviewElements.rewardRisk.textContent = ready ? `1:${entryPlan.rewardRisk.toFixed(2)}` : "—";
+}
+
+function drawStrictChart(pane, frame) {
+  const result = strictResults.get(pane.timeframe);
+  const marker = result?.action === "BUY" || result?.action === "SELL"
+    ? [{
+        action: result.action,
+        condition: "STRICT ENTRY",
+        time: result.time,
+        price: result.entry,
+        stop: result.stop,
+        target: result.target,
+        rewardRisk: result.rewardRisk,
+      }]
+    : [];
+  const strictFrame = {
+    ...frame,
+    config: { ...frame.config, tier: "entry" },
+    signal: result?.action === "BUY" || result?.action === "SELL" ? result : null,
+    conceptMarkers: marker,
+  };
+  pane.canvas.setAttribute(
+    "aria-label",
+    result?.action === "BUY" || result?.action === "SELL"
+      ? `BTCUSDT ${pane.timeframe} strict setup chart. ${result.action} entry ${formatPrice(result.entry)}, stop ${formatPrice(result.stop)}, target ${formatPrice(result.target)}.`
+      : `BTCUSDT ${pane.timeframe} strict-condition chart. ${result?.summary || "Waiting for candles."}`,
+  );
+  drawChart(pane, strictFrame);
+}
+
 function chartZones(frame) {
   const analysis = frame.analysis;
   if (!analysis) return [];
@@ -415,6 +529,7 @@ function drawChart(pane, frame) {
   if (!context || frame.candles.length === 0) return;
 
   const bounds = pane.canvas.getBoundingClientRect();
+  if (bounds.width <= 0 || bounds.height <= 0) return;
   const ratio = window.devicePixelRatio || 1;
   pane.canvas.width = Math.max(1, Math.floor(bounds.width * ratio));
   pane.canvas.height = Math.max(1, Math.floor(bounds.height * ratio));
@@ -658,6 +773,18 @@ function updateCandleCountdowns() {
     pane.countdown.setAttribute("aria-label", `${pane.countdown.textContent} remaining in the ${frame.config.key} candle`);
     drawChart(pane, frame);
   }
+  for (const pane of strictPanes) {
+    const frame = frames.get(pane.timeframe);
+    const { durationMs } = frame.config;
+    const liveStart = frame.liveCandle?.time;
+    const candleStart = Number.isFinite(liveStart) && liveStart <= now && liveStart + durationMs > now
+      ? liveStart
+      : Math.floor(now / durationMs) * durationMs;
+    pane.countdown.textContent = formatCountdown(candleStart + durationMs - now);
+    pane.countdown.hidden = frame.candles.length === 0;
+    pane.countdown.setAttribute("aria-label", `${pane.countdown.textContent} remaining in the ${pane.timeframe} candle`);
+    drawStrictChart(pane, frame);
+  }
 }
 
 function validCandle(candle) {
@@ -705,6 +832,7 @@ function refreshChartSignals(previousSignals) {
   for (const pane of panes) {
     renderPane(pane);
   }
+  renderStrictDisplay();
 }
 
 function applyLiveKline(frame, row) {
@@ -912,6 +1040,22 @@ function updatePresetSelection() {
   elements.workspaceDescription.textContent = active
     ? presetDescriptions[`${active.dataset.left}|${active.dataset.right}`]
     : `Custom comparison: ${panes[0].timeframe} and ${panes[1].timeframe}.`;
+}
+
+function selectDashboardView(viewId) {
+  if (!dashboardViews.some((view) => view.id === viewId)) {
+    throw new RangeError(`Unknown dashboard display: ${viewId}`);
+  }
+  for (const view of dashboardViews) view.hidden = view.id !== viewId;
+  for (const button of viewButtons) {
+    const active = button.dataset.display === viewId;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  if (viewId === "display-two") {
+    renderStrictDisplay();
+    updateCandleCountdowns();
+  }
 }
 
 function setPaneTimeframe(pane, key) {
@@ -1241,8 +1385,15 @@ presetButtons.forEach((button) => {
   });
 });
 
+viewButtons.forEach((button) => {
+  button.addEventListener("click", () => selectDashboardView(button.dataset.display));
+});
+
 elements.refreshButton.addEventListener("click", refresh);
-window.addEventListener("resize", () => panes.forEach((pane) => renderPane(pane)));
+window.addEventListener("resize", () => {
+  panes.forEach((pane) => renderPane(pane));
+  renderStrictDisplay();
+});
 initializeAssistant();
 updatePresetSelection();
 updateCandleCountdowns();

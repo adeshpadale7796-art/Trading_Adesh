@@ -4,11 +4,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b1018">
-    <meta name="description" content="Live Bybit BTCUSDT charts with selectable timeframes and educational ICT and SMC market-structure analysis.">
+    <meta name="description" content="Live Bybit BTCUSDT charts with multi-timeframe ICT and SMC analysis, including strict liquidity sweep, BOS, retest, and fair-value-gap setups.">
     <title>Flowstate — BTC market structure</title>
     <link rel="preconnect" href="https://api.bybit.com">
-    <link rel="stylesheet" href="./styles.css?v=mtf-clean-signals-20261227">
-    <script type="module" src="./app.js?v=mtf-clean-signals-v4-20261227"></script>
+    <link rel="stylesheet" href="./styles.css?v=strict-mtf-v3-20261227">
+    <script type="module" src="./app.js?v=strict-mtf-v3-20261227"></script>
   </head>
   <body>
     <header class="topbar">
@@ -60,6 +60,16 @@
         </div>
       </section>
 
+      <div class="view-switch" role="group" aria-label="Dashboard display">
+        <button class="view-switch-button active" type="button" data-display="display-one" aria-pressed="true">
+          <strong>Display 1</strong><span>Current charts &amp; analysis</span>
+        </button>
+        <button class="view-switch-button" type="button" data-display="display-two" aria-pressed="false">
+          <strong>Display 2</strong><span>Strict 15m · 5m · 1m setup</span>
+        </button>
+      </div>
+
+      <section id="display-one" class="dashboard-view" aria-label="Display 1: current charts and analysis">
       <section class="workspace-panel" aria-label="Chart workspace presets">
         <div class="workspace-controls">
           <div class="workspace-presets" role="group" aria-label="Multi-timeframe workspace">
@@ -236,6 +246,111 @@
         <div class="concept-item"><span class="concept-index">01</span><div><strong>Liquidity sweep</strong><p>Price wicks beyond a recent swing high or low, then closes back through that level.</p></div></div>
         <div class="concept-item"><span class="concept-index">02</span><div><strong>Structure break</strong><p>A closed candle crosses the latest confirmed swing in the setup direction.</p></div></div>
         <div class="concept-item"><span class="concept-index">03</span><div><strong>Fair value gap</strong><p>A newly formed three-candle imbalance can be an aligned trigger; the entry is the confirmed candle close, not a later retest.</p></div></div>
+      </section>
+      </section>
+
+      <section id="display-two" class="dashboard-view strict-dashboard" aria-label="Display 2: strict multi-timeframe setup" hidden>
+        <div class="strict-intro">
+          <div>
+            <div class="panel-kicker">STRICT ICT × SMC CONFIRMATION</div>
+            <h2>Wait for every condition.</h2>
+            <p>Each closed-candle chart must confirm a liquidity sweep, BOS, retest, and fresh unfilled FVG. All three timeframes must agree before a trade setup is shown.</p>
+          </div>
+          <span class="strict-rule">15m + 5m + 1m · ALL 12 CHECKS</span>
+        </div>
+
+        <section class="panel strict-overview" aria-labelledby="strict-overview-title">
+          <div class="panel-header">
+            <div>
+              <div class="panel-kicker">TRADE SETUP · NO ORDERS PLACED</div>
+              <h2 id="strict-overview-title">Multi-timeframe confirmation</h2>
+            </div>
+            <span class="method-tag" id="strict-minimum-ratio">MIN R:R · 1:2</span>
+          </div>
+          <div id="strict-signal-card" class="signal-card wait" aria-live="polite">
+            <div class="signal-topline"><span class="signal-pulse"></span><span id="strict-signal-label">STRICT SETUP · CHECKING 12 CONDITIONS</span></div>
+            <div id="strict-signal-action" class="signal-action">WAIT</div>
+            <p id="strict-signal-summary" class="signal-summary">Waiting for Bybit candles to confirm all four conditions on 15m, 5m, and 1m.</p>
+          </div>
+          <div class="entry-levels strict-entry-levels" id="strict-entry-levels" hidden>
+            <div><span>1m ENTRY</span><strong id="strict-entry">—</strong></div>
+            <div><span>STOP LOSS</span><strong id="strict-stop">—</strong></div>
+            <div><span>TAKE PROFIT</span><strong id="strict-target">—</strong></div>
+            <div><span>RISK : REWARD</span><strong id="strict-reward-risk">—</strong></div>
+          </div>
+          <p class="strict-disclaimer">Setups use completed candles only. Each timeframe must independently confirm all four steps in order; the 15m, 5m, and 1m directions must match. A setup is shown only when its selected risk-to-reward is met. This dashboard does not execute trades.</p>
+        </section>
+
+        <div class="strict-chart-grid">
+          <section class="panel strict-timeframe-card" data-strict-timeframe="15m" aria-labelledby="strict-title-15m">
+            <div class="panel-header">
+              <div>
+                <div class="panel-kicker">HIGHER-TIMEFRAME CONFIRMATION</div>
+                <h2 id="strict-title-15m">BTC / USDT · 15m</h2>
+              </div>
+              <span class="strict-frame-direction" id="strict-direction-15m">WAIT</span>
+            </div>
+            <div class="chart-wrap">
+              <span class="chart-setup wait" id="strict-setup-15m" role="status" hidden>WAIT · CONDITIONS INCOMPLETE</span>
+              <span class="candle-countdown" id="strict-countdown-15m" role="timer" hidden>--:--</span>
+              <canvas id="strict-chart-15m" role="img" aria-label="BTCUSDT 15m strict-condition candlestick chart"></canvas>
+            </div>
+            <div class="chart-footer"><span><span class="live-dot"></span> BYBIT LIVE</span><span>15m strict setup</span></div>
+            <ol class="strict-condition-list" id="strict-conditions-15m">
+              <li data-condition="liquiditySweep"><span class="condition-indicator">WAIT</span><span>Liquidity sweep</span></li>
+              <li data-condition="bos"><span class="condition-indicator">WAIT</span><span>Break of structure</span></li>
+              <li data-condition="retest"><span class="condition-indicator">WAIT</span><span>Retest of broken level</span></li>
+              <li data-condition="fvg"><span class="condition-indicator">WAIT</span><span>Fresh, unfilled FVG</span></li>
+            </ol>
+            <p class="strict-frame-summary" id="strict-summary-15m">Waiting for closed candles.</p>
+          </section>
+
+          <section class="panel strict-timeframe-card" data-strict-timeframe="5m" aria-labelledby="strict-title-5m">
+            <div class="panel-header">
+              <div>
+                <div class="panel-kicker">STRUCTURE CONFIRMATION</div>
+                <h2 id="strict-title-5m">BTC / USDT · 5m</h2>
+              </div>
+              <span class="strict-frame-direction" id="strict-direction-5m">WAIT</span>
+            </div>
+            <div class="chart-wrap">
+              <span class="chart-setup wait" id="strict-setup-5m" role="status" hidden>WAIT · CONDITIONS INCOMPLETE</span>
+              <span class="candle-countdown" id="strict-countdown-5m" role="timer" hidden>--:--</span>
+              <canvas id="strict-chart-5m" role="img" aria-label="BTCUSDT 5m strict-condition candlestick chart"></canvas>
+            </div>
+            <div class="chart-footer"><span><span class="live-dot"></span> BYBIT LIVE</span><span>5m strict setup</span></div>
+            <ol class="strict-condition-list" id="strict-conditions-5m">
+              <li data-condition="liquiditySweep"><span class="condition-indicator">WAIT</span><span>Liquidity sweep</span></li>
+              <li data-condition="bos"><span class="condition-indicator">WAIT</span><span>Break of structure</span></li>
+              <li data-condition="retest"><span class="condition-indicator">WAIT</span><span>Retest of broken level</span></li>
+              <li data-condition="fvg"><span class="condition-indicator">WAIT</span><span>Fresh, unfilled FVG</span></li>
+            </ol>
+            <p class="strict-frame-summary" id="strict-summary-5m">Waiting for closed candles.</p>
+          </section>
+
+          <section class="panel strict-timeframe-card" data-strict-timeframe="1m" aria-labelledby="strict-title-1m">
+            <div class="panel-header">
+              <div>
+                <div class="panel-kicker">ENTRY CONFIRMATION</div>
+                <h2 id="strict-title-1m">BTC / USDT · 1m</h2>
+              </div>
+              <span class="strict-frame-direction" id="strict-direction-1m">WAIT</span>
+            </div>
+            <div class="chart-wrap">
+              <span class="chart-setup wait" id="strict-setup-1m" role="status" hidden>WAIT · CONDITIONS INCOMPLETE</span>
+              <span class="candle-countdown" id="strict-countdown-1m" role="timer" hidden>--:--</span>
+              <canvas id="strict-chart-1m" role="img" aria-label="BTCUSDT 1m strict-condition candlestick chart"></canvas>
+            </div>
+            <div class="chart-footer"><span><span class="live-dot"></span> BYBIT LIVE</span><span>1m execution reference</span></div>
+            <ol class="strict-condition-list" id="strict-conditions-1m">
+              <li data-condition="liquiditySweep"><span class="condition-indicator">WAIT</span><span>Liquidity sweep</span></li>
+              <li data-condition="bos"><span class="condition-indicator">WAIT</span><span>Break of structure</span></li>
+              <li data-condition="retest"><span class="condition-indicator">WAIT</span><span>Retest of broken level</span></li>
+              <li data-condition="fvg"><span class="condition-indicator">WAIT</span><span>Fresh, unfilled FVG</span></li>
+            </ol>
+            <p class="strict-frame-summary" id="strict-summary-1m">Waiting for closed candles.</p>
+          </section>
+        </div>
       </section>
 
       <footer class="page-footer">

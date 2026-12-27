@@ -1,6 +1,11 @@
 const SWING_DEPTH = 2;
 const SWEEP_LOOKBACK = 8;
 const PIVOT_LOOKBACK = 48;
+const STRICT_SETUP_LOOKBACK = 48;
+const STRICT_BOS_WINDOW = 20;
+const STRICT_RETEST_WINDOW = 12;
+const STRICT_FVG_WINDOW = 8;
+const STRICT_SETUP_MAX_AGE = 3;
 export const MIN_REWARD_RISK_OPTIONS = Object.freeze([1, 1.5, 2]);
 export const DEFAULT_MIN_REWARD_RISK = 2;
 
@@ -287,6 +292,182 @@ export function analyzeCandles(candles, minimumRewardRisk = DEFAULT_MIN_REWARD_R
   };
 }
 
+export function analyzeStrictSetup(candles, minimumRewardRisk = DEFAULT_MIN_REWARD_RISK) {
+  if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
+  if (!candles.every(isCandle)) throw new TypeError("Candles must contain valid OHLC prices and timestamps.");
+  validateMinimumRewardRisk(minimumRewardRisk);
+
+  const checks = {
+    liquiditySweep: false,
+    bos: false,
+    retest: false,
+    fvg: false,
+  };
+  const wait = (reason, direction = null, plan = {}) => ({
+    ...plan,
+    action: "WAIT",
+    direction,
+    summary: reason,
+    entry: null,
+    stop: null,
+    target: null,
+    rewardRisk: null,
+    time: plan.time ?? null,
+    checks,
+    reasons: [reason],
+  });
+  if (candles.length < 12) {
+    return wait("At least 12 closed candles are needed to check the four conditions.");
+  }
+
+  const highPivots = pivots(candles, "high");
+  const lowPivots = pivots(candles, "low");
+  const firstSweepIndex = Math.max(SWING_DEPTH * 2, candles.length - STRICT_SETUP_LOOKBACK);
+  let latestSweep = null;
+  for (let index = candles.length - 1; index >= firstSweepIndex; index -= 1) {
+    const candle = candles[index];
+    const low = latestConfirmedPivot(lowPivots, index);
+    const high = latestConfirmedPivot(highPivots, index);
+    if (low && index - low.index <= PIVOT_LOOKBACK && candle.low < low.price && candle.close > low.price) {
+      latestSweep = { action: "BUY", candle, index, level: low.price };
+      break;
+    }
+    if (high && index - high.index <= PIVOT_LOOKBACK && candle.high > high.price && candle.close < high.price) {
+      latestSweep = { action: "SELL", candle, index, level: high.price };
+      break;
+    }
+  }
+  if (!latestSweep) return wait("Waiting for a confirmed swing-liquidity sweep.");
+  checks.liquiditySweep = true;
+
+  const { action, candle: sweepCandle, index: sweepIndex, level: sweepLevel } = latestSweep;
+  const bosLimit = Math.min(candles.length - 1, sweepIndex + STRICT_BOS_WINDOW);
+  let bos = null;
+  for (let index = sweepIndex + 1; index <= bosLimit; index += 1) {
+    const level = latestConfirmedPivot(action === "BUY" ? highPivots : lowPivots, index);
+    if (!level || index - level.index > PIVOT_LOOKBACK) continue;
+    const previous = candles[index - 1];
+    const broken = action === "BUY"
+      ? previous.close <= level.price && candles[index].close > level.price
+      : previous.close >= level.price && candles[index].close < level.price;
+    const invalidated = candles.slice(sweepIndex + 1, index + 1).some((item) =>
+      action === "BUY" ? item.low <= sweepCandle.low : item.high >= sweepCandle.high,
+    );
+    if (broken && !invalidated) {
+      bos = { index, level: level.price };
+      break;
+    }
+  }
+  if (!bos) return wait(`${action} liquidity swept; waiting for a later break of structure.`, action);
+  checks.bos = true;
+
+  const retestLimit = Math.min(candles.length - 1, bos.index + STRICT_RETEST_WINDOW);
+  let retestIndex = -1;
+  for (let index = bos.index + 1; index <= retestLimit; index += 1) {
+    const candle = candles[index];
+    const retested = action === "BUY"
+      ? candle.low <= bos.level && candle.close > bos.level
+      : candle.high >= bos.level && candle.close < bos.level;
+    const invalidated = candles.slice(sweepIndex + 1, index + 1).some((item) =>
+      action === "BUY" ? item.low <= sweepCandle.low : item.high >= sweepCandle.high,
+    );
+    if (retested && !invalidated) {
+      retestIndex = index;
+      break;
+    }
+  }
+  if (retestIndex < 0) return wait(`${action} BOS confirmed; waiting for a retest of the broken level.`, action);
+  checks.retest = true;
+
+  const fvgLimit = Math.min(candles.length - 1, retestIndex + STRICT_FVG_WINDOW);
+  let fvgIndex = -1;
+  let fvg = null;
+  for (let index = retestIndex + 2; index <= fvgLimit; index += 1) {
+    const older = candles[index - 2];
+    const latest = candles[index];
+    const formed = action === "BUY"
+      ? latest.low > older.high
+      : latest.high < older.low;
+    if (!formed) continue;
+    const zone = action === "BUY"
+      ? { low: older.high, high: latest.low }
+      : { low: latest.high, high: older.low };
+    const filled = candles.slice(index + 1).some((item) =>
+      action === "BUY" ? item.low <= zone.low : item.high >= zone.high,
+    );
+    const invalidated = candles.slice(sweepIndex + 1, index + 1).some((item) =>
+      action === "BUY" ? item.low <= sweepCandle.low : item.high >= sweepCandle.high,
+    );
+    if (!filled && !invalidated) {
+      fvgIndex = index;
+      fvg = zone;
+    }
+  }
+  if (!fvg) return wait(`${action} retest confirmed; waiting for a fresh, unfilled fair-value gap.`, action);
+  checks.fvg = true;
+
+  const entry = candles[fvgIndex].close;
+  const buffer = averageRange(candles.slice(Math.max(0, sweepIndex - 12), sweepIndex), 12) * 0.1;
+  const stop = action === "BUY" ? sweepCandle.low - buffer : sweepCandle.high + buffer;
+  const risk = Math.abs(entry - stop);
+  if (!Number.isFinite(risk) || risk <= 0 || (action === "BUY" ? entry <= stop : entry >= stop)) {
+    return wait("The confirmed setup has no valid stop distance.", action);
+  }
+
+  const targetPivots = (action === "BUY" ? highPivots : lowPivots)
+    .filter((pivot) =>
+      pivot.index + SWING_DEPTH < fvgIndex &&
+      fvgIndex - pivot.index <= PIVOT_LOOKBACK &&
+      (action === "BUY" ? pivot.price > entry : pivot.price < entry),
+    )
+    .map((pivot) => pivot.price);
+  const target = targetPivots.length > 0
+    ? action === "BUY" ? Math.min(...targetPivots) : Math.max(...targetPivots)
+    : action === "BUY" ? entry + risk * minimumRewardRisk : entry - risk * minimumRewardRisk;
+  const rewardRisk = Math.abs(target - entry) / risk;
+  if (rewardRisk < minimumRewardRisk) {
+    return wait(`All four conditions are confirmed, but the nearest target is below the minimum 1:${minimumRewardRisk} reward-to-risk.`, action, {
+      time: candles[fvgIndex].time,
+    });
+  }
+
+  const age = candles.length - 1 - fvgIndex;
+  if (age > STRICT_SETUP_MAX_AGE) {
+    return wait("All four conditions were confirmed, but the setup expired after three closed candles.", action, {
+      time: candles[fvgIndex].time,
+    });
+  }
+  const resolved = candles.slice(fvgIndex + 1).some((item) =>
+    action === "BUY"
+      ? item.low <= stop || item.high >= target
+      : item.high >= stop || item.low <= target,
+  );
+  if (resolved) {
+    return wait("All four conditions were confirmed, but the setup reached its stop or target.", action, {
+      time: candles[fvgIndex].time,
+    });
+  }
+
+  return {
+    action,
+    direction: action,
+    summary: `${action} setup confirmed: liquidity sweep, BOS, retest, and fresh FVG are all present.`,
+    entry,
+    stop,
+    target,
+    rewardRisk,
+    time: candles[fvgIndex].time,
+    checks,
+    fvg,
+    reasons: [
+      `${action === "BUY" ? "Sell-side" : "Buy-side"} liquidity swept at ${formatPrice(sweepLevel)}.`,
+      `Closed candle broke structure at ${formatPrice(bos.level)}; a later candle retested that level.`,
+      `Fresh ${action === "BUY" ? "bullish" : "bearish"} fair-value gap confirmed after the retest.`,
+      `Reference risk-to-reward is 1:${rewardRisk.toFixed(2)}.`,
+    ],
+  };
+}
+
 export function findSignalMarkers(candles, minimumRewardRisk = DEFAULT_MIN_REWARD_RISK) {
   if (!Array.isArray(candles)) throw new TypeError("Candles must be an array.");
   validateMinimumRewardRisk(minimumRewardRisk);
@@ -306,6 +487,14 @@ export function findSignalMarkers(candles, minimumRewardRisk = DEFAULT_MIN_REWAR
     }
   }
   return markers;
+}
+
+function latestConfirmedPivot(points, beforeIndex) {
+  for (let index = points.length - 1; index >= 0; index -= 1) {
+    const point = points[index];
+    if (point.index + SWING_DEPTH < beforeIndex) return point;
+  }
+  return null;
 }
 
 export function findConceptMarkers(candles) {
