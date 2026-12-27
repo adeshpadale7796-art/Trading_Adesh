@@ -1,4 +1,4 @@
-import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=candle-countdown-v2-20261227";
+import { analyzeCandles, analyzeMarketStructure, findSignalMarkers, formatPrice } from "./analysis.js?v=chart-setup-20261227";
 
 const BASE_URL = "https://api.bybit.com";
 const LIVE_URL = "wss://stream.bybit.com/v5/public/spot";
@@ -47,6 +47,7 @@ function createPane(id, initialTimeframe) {
     selector: document.querySelector(`#timeframe-${id}`),
     canvas: document.querySelector(`#price-chart-${id}`),
     countdown: document.querySelector(`#candle-countdown-${id}`),
+    chartSetup: document.querySelector(`#chart-setup-${id}`),
     chartTitle: document.querySelector(`#chart-title-${id}`),
     chartMessage: document.querySelector(`#chart-message-${id}`),
     candleCount: document.querySelector(`#candle-count-${id}`),
@@ -213,6 +214,22 @@ function renderPane(pane) {
   pane.signalAction.textContent = result.action;
   pane.signalSummary.textContent = result.summary;
   pane.signalNote.hidden = config.tier !== "entry";
+  pane.chartSetup.hidden = config.tier !== "entry" || candles.length === 0;
+  if (!pane.chartSetup.hidden) {
+    const setupAction = signal?.action ?? "WAIT";
+    const hasSetup = setupAction !== "WAIT";
+    const reason = signal?.reasons?.[0] || signal?.summary || "Waiting for enough completed candles.";
+    pane.chartSetup.className = `chart-setup ${hasSetup ? setupAction.toLowerCase() : "wait"}`;
+    pane.chartSetup.textContent = hasSetup
+      ? `${setupAction} SETUP · R:R 1:${signal.rewardRisk.toFixed(2)}`
+      : "WAIT · NO SETUP";
+    pane.chartSetup.title = hasSetup
+      ? `Entry ${formatPrice(signal.entry)} · Stop loss ${formatPrice(signal.stop)} · Take profit ${formatPrice(signal.target)}`
+      : reason;
+    pane.chartSetup.setAttribute("aria-label", hasSetup
+      ? `${setupAction} setup. Entry ${formatPrice(signal.entry)}. Stop loss ${formatPrice(signal.stop)}. Take profit ${formatPrice(signal.target)}. Risk to reward 1 to ${signal.rewardRisk.toFixed(2)}.`
+      : `Waiting for a valid setup. ${reason}`);
+  }
 
   const metricValues = {
     trend: analysis?.trend || "Waiting for candles",

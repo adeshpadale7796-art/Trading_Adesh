@@ -7,8 +7,8 @@
     <meta name="description" content="Live Bybit BTCUSDT charts with selectable timeframes and educational ICT and SMC market-structure analysis.">
     <title>Flowstate — BTC market structure</title>
     <link rel="preconnect" href="https://api.bybit.com">
-    <link rel="stylesheet" href="./styles.css?v=candle-countdown-v2-20261227">
-    <script type="module" src="./app.js?v=candle-countdown-v2-20261227"></script>
+    <link rel="stylesheet" href="./styles.css?v=chart-setup-20261227">
+    <script type="module" src="./app.js?v=chart-setup-20261227"></script>
   </head>
   <body>
     <header class="topbar">
@@ -89,7 +89,7 @@
               </select>
             </div>
             <div id="chart-message-left" class="chart-message" role="status">Loading Bybit candles…</div>
-            <div class="chart-wrap"><span class="candle-countdown" id="candle-countdown-left" role="timer" aria-label="Time remaining in current candle" hidden>--:--</span><canvas id="price-chart-left" role="img" aria-label="BTCUSDT left candlestick chart"></canvas></div>
+            <div class="chart-wrap"><span class="chart-setup wait" id="chart-setup-left" role="status" hidden>WAIT · NO SETUP</span><span class="candle-countdown" id="candle-countdown-left" role="timer" aria-label="Time remaining in current candle" hidden>--:--</span><canvas id="price-chart-left" role="img" aria-label="BTCUSDT left candlestick chart"></canvas></div>
             <div class="chart-footer">
               <span><span class="live-dot"></span> LIVE <span class="footer-separator">·</span> <span id="candle-count-left">—</span></span>
               <span id="chart-legend-left">Structure · liquidity · zones</span>
@@ -142,7 +142,7 @@
               </select>
             </div>
             <div id="chart-message-right" class="chart-message" role="status">Loading Bybit candles…</div>
-            <div class="chart-wrap"><span class="candle-countdown" id="candle-countdown-right" role="timer" aria-label="Time remaining in current candle" hidden>--:--</span><canvas id="price-chart-right" role="img" aria-label="BTCUSDT right candlestick chart"></canvas></div>
+            <div class="chart-wrap"><span class="chart-setup wait" id="chart-setup-right" role="status" hidden>WAIT · NO SETUP</span><span class="candle-countdown" id="candle-countdown-right" role="timer" aria-label="Time remaining in current candle" hidden>--:--</span><canvas id="price-chart-right" role="img" aria-label="BTCUSDT right candlestick chart"></canvas></div>
             <div class="chart-footer">
               <span><span class="live-dot"></span> LIVE <span class="footer-separator">·</span> <span id="candle-count-right">—</span></span>
               <span id="chart-legend-right">Structure · liquidity · zones</span>
