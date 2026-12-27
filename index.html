@@ -7,8 +7,8 @@
     <meta name="description" content="Live Bybit BTCUSDT charts with multi-timeframe ICT and SMC analysis, including strict liquidity sweep, BOS, retest, and fair-value-gap setups.">
     <title>Flowstate — BTC market structure</title>
     <link rel="preconnect" href="https://api.bybit.com">
-    <link rel="stylesheet" href="./styles.css?v=strict-mtf-v3-20261227">
-    <script type="module" src="./app.js?v=strict-mtf-v3-20261227"></script>
+    <link rel="stylesheet" href="./styles.css?v=gemini-agent-v3-20261227">
+    <script type="module" src="./app.js?v=gemini-agent-v3-20261227"></script>
   </head>
   <body>
     <header class="topbar">
@@ -206,35 +206,42 @@
       <section class="panel assistant-panel" aria-labelledby="assistant-title">
         <header class="assistant-header">
           <div>
-            <div class="panel-kicker">FLOWSTATE · LIVE CHART DATA</div>
-            <h2 id="assistant-title">Chart assistant</h2>
-            <p class="assistant-subtitle">Built-in ICT × SMC analysis, commands, and setup tracking. No AI key or account required.</p>
+            <div class="panel-kicker">FLOWSTATE · GEMINI API · LIVE BTC DATA</div>
+            <h2 id="assistant-title">Gemini trading agent</h2>
+            <p class="assistant-subtitle">Ask Gemini for BTC analysis from live chart data. Google free-tier access may be available; quotas apply. No trades are placed.</p>
           </div>
           <button class="assistant-new-chat" id="assistant-new-chat" type="button">+ New chat</button>
         </header>
-        <p id="assistant-alert" class="assistant-alert" role="status" aria-live="polite" hidden></p>
+        <p id="assistant-cloud-status" class="assistant-cloud-status" role="status" aria-live="polite">Connecting to Firebase…</p>
+        <p id="assistant-ai-status" class="assistant-ai-status" role="status" aria-live="polite"></p>
         <div class="assistant-layout">
           <aside class="assistant-history" aria-label="Previous chart chats">
-            <h3>Chat history</h3>
+            <h3>Gemini chat history</h3>
             <div class="assistant-thread-list" id="assistant-thread-list"></div>
           </aside>
           <div class="assistant-main">
             <div class="assistant-messages" id="assistant-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
-            <div class="assistant-quick-actions" aria-label="Assistant commands">
-              <button type="button" data-assistant-command="analyze 5m">Analyze 5m</button>
-              <button type="button" data-assistant-command="analyze 1m">Analyze 1m</button>
-              <button type="button" data-assistant-command="track 5m">Track 5m</button>
-              <button type="button" data-assistant-command="set ratio 1:1.5">Set 1:1.5</button>
+            <div class="assistant-quick-actions" aria-label="Suggested Gemini questions">
+              <button type="button" data-ai-prompt="Summarize the BTCUSDT trend across all timeframes.">Summarize market trend</button>
+              <button type="button" data-ai-prompt="What evidence supports or weakens the current BTCUSDT setup?">Review current setup</button>
+              <button type="button" data-ai-prompt="Compare the 1m and 5m entry picture with the higher-timeframe context.">Compare timeframes</button>
+            </div>
+            <div class="assistant-voice-controls" aria-label="Voice controls">
+              <button id="assistant-voice-input" type="button">Start voice input</button>
+              <button id="assistant-stop-listening" type="button" disabled>Stop listening</button>
+              <button id="assistant-speak-last" type="button">Read last answer</button>
+              <button id="assistant-stop-speaking" type="button" disabled>Stop speech</button>
             </div>
             <form class="assistant-form" id="assistant-form">
-              <label class="visually-hidden" for="assistant-input">Ask the chart assistant or enter a command</label>
-              <input id="assistant-input" name="command" type="text" maxlength="240" autocomplete="off" placeholder="Try: analyze 5m, switch right to 15m, track 1m">
-              <button type="submit">Send</button>
+              <label class="visually-hidden" for="assistant-input">Ask the Gemini trading agent about BTC</label>
+              <input id="assistant-input" name="message" type="text" maxlength="2000" autocomplete="off" placeholder="Ask Gemini about the live BTC market…">
+              <button id="assistant-send" type="submit">Send</button>
             </form>
+            <p id="assistant-voice-status" class="assistant-voice-status" role="status" aria-live="polite"></p>
           </div>
         </div>
         <p id="assistant-storage-notice" class="assistant-storage-notice" role="status" hidden></p>
-        <p class="assistant-help">Commands: <code>analyze 5m</code> · <code>switch left to 15m</code> · <code>set ratio 1:1.5</code> · <code>track 1m</code> · <code>stop tracking</code>. Tracking alerts appear here while this page is open. Chats stay in this browser tab session.</p>
+        <p class="assistant-help">Gemini receives recent public Bybit candles and the dashboard's indicator snapshot. Responses are educational analysis, not financial advice or trade instructions. Voice input uses your browser's speech recognition; spoken replies use browser text-to-speech.</p>
       </section>
 
       <section class="panel concepts-panel" aria-labelledby="concepts-title">

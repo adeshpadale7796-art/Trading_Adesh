@@ -29,6 +29,12 @@ jobs:
         uses: actions/configure-pages@v5
         with:
           enablement: true
+      - name: Disable Firebase-only services on GitHub Pages
+        run: |
+          printf '%s\n' \
+            'export const firebaseConfig = Object.freeze({' \
+            '  apiKey: "", authDomain: "", projectId: "", appId: "", appCheckSiteKey: "", apiBaseUrl: "",' \
+            '});' > firebase-config.js
       - name: Upload dashboard
         uses: actions/upload-pages-artifact@v3
         with:

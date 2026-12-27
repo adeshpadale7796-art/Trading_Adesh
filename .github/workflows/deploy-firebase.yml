@@ -1,0 +1,75 @@
+name: Deploy Flowstate to Firebase
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: ${{ vars.FIREBASE_PROJECT_ID != '' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '' }}
+    runs-on: ubuntu-latest
+    env:
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate Firebase web configuration
+        run: |
+          node --input-type=module -e "
+            import { firebaseConfig } from './firebase-config.js';
+            const required = ['apiKey', 'authDomain', 'projectId', 'appId', 'appCheckSiteKey'];
+            const missing = required.filter((key) => !firebaseConfig[key]);
+            if (missing.length) throw new Error('Complete firebase-config.js before deploying: ' + missing.join(', '));
+            if (firebaseConfig.projectId !== process.env.FIREBASE_PROJECT_ID) {
+              throw new Error('firebase-config.js projectId must match the FIREBASE_PROJECT_ID Actions variable.');
+            }
+            if (firebaseConfig.apiBaseUrl) throw new Error('Leave apiBaseUrl empty for Firebase Hosting.');
+          "
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy FastAPI to Cloud Run
+        run: |
+          gcloud run deploy flowstate-api \
+            --source backend \
+            --project "$FIREBASE_PROJECT_ID" \
+            --region us-central1 \
+            --allow-unauthenticated \
+            --set-env-vars "FIREBASE_PROJECT_ID=$FIREBASE_PROJECT_ID,REQUIRE_APP_CHECK=true,GEMINI_MODEL=gemini-3.5-flash-lite" \
+            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest" \
+            --memory 512Mi \
+            --cpu 1 \
+            --min 0 \
+            --max 3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+
+      - name: Deploy Firebase Hosting and Firestore rules
+        run: firebase deploy --only hosting,firestore:rules --project "$FIREBASE_PROJECT_ID" --non-interactive
